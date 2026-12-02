@@ -1,5 +1,6 @@
 import { notFound, redirect } from 'next/navigation';
 import { ChatInterface } from '@/components/chat-interface';
+import { enabledOAuthProviders } from '@/lib/oauth-config';
 import { getUser } from '@/lib/auth-utils';
 import { getChatWithUserAndInitialMessages } from '@/lib/db/chat-queries';
 import { maindb } from '@/lib/db';
@@ -186,6 +187,7 @@ export default async function Page(props: { params: Promise<{ id: string }> }) {
 
   return (
     <ChatInterface
+      providers={enabledOAuthProviders}
       key={`chat-interface-${id}`}
       initialChatId={id}
       initialMessages={initialMessages}

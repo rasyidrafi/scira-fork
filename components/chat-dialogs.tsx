@@ -1,4 +1,5 @@
 import React from 'react';
+import type { OAuthProvider } from '@/lib/oauth-config';
 import { Button } from '@/components/ui/button';
 import { HugeiconsIcon } from '@/components/ui/hugeicons';
 import { BinocularsIcon, BookOpen01Icon } from '@hugeicons/core-free-icons';
@@ -342,6 +343,7 @@ export const LookoutAnnouncementDialog = React.memo(({ open, onOpenChange }: Loo
 LookoutAnnouncementDialog.displayName = 'LookoutAnnouncementDialog';
 
 interface ChatDialogsProps {
+  providers: OAuthProvider[];
   commandDialogOpen: boolean;
   setCommandDialogOpen: (open: boolean) => void;
   showSignInPrompt: boolean;
@@ -362,6 +364,7 @@ interface ChatDialogsProps {
 
 export const ChatDialogs = React.memo(
   ({
+    providers,
     commandDialogOpen,
     setCommandDialogOpen,
     showSignInPrompt,
@@ -393,6 +396,7 @@ export const ChatDialogs = React.memo(
 
         {/* Sign-in Prompt Dialog */}
         <SignInPromptDialog
+          providers={providers}
           open={showSignInPrompt}
           onOpenChange={(open) => {
             setShowSignInPrompt(open);

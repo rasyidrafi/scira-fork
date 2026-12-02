@@ -1,7 +1,11 @@
 'use client';
+
+import { useWebSearchProviders } from '@/components/web-search-providers';
+import { resolveWebSearchProvider } from '@/lib/search/web-search-providers';
 /* eslint-disable @next/next/no-img-element */
 
 // React and React-related imports
+import type { OAuthProvider } from '@/lib/oauth-config';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useReducer, useState } from 'react';
 import Link from 'next/link';
 
@@ -17,7 +21,7 @@ import { sileo } from 'sileo';
 import { v7 as uuidv7 } from 'uuid';
 
 // Internal app imports
-import { suggestQuestions, updateChatVisibility, getChatMeta } from '@/app/actions';
+import { suggestQuestions, updateChatVisibility, getChatMeta, getBillingAvailability } from '@/app/actions';
 
 // Component imports
 import { ChatDialogs } from '@/components/chat-dialogs';
@@ -73,7 +77,7 @@ import { useSyncedPreferences } from '@/hooks/use-synced-preferences';
 // Utility and type imports
 import { SEARCH_LIMITS } from '@/lib/constants';
 import { ChatSDKError } from '@/lib/errors';
-import { cn, SearchGroupId } from '@/lib/utils';
+import { cn, SearchGroupId, type SearchProvider } from '@/lib/utils';
 import { requiresProSubscription } from '@/ai/models';
 import { ConnectorProvider } from '@/lib/connectors';
 
@@ -85,6 +89,7 @@ import { ChatMessage } from '@/lib/types';
 import type { ElicitationData } from '@/components/mcp-elicitation-modal';
 
 interface ChatInterfaceProps {
+  providers: OAuthProvider[];
   initialChatId?: string;
   initialMessages?: any[];
   initialVisibility?: 'public' | 'private';
@@ -104,6 +109,7 @@ const INITIAL_QUERY_DEDUPE_WINDOW_MS = 5000;
 
 const ChatInterface = memo(
   ({
+    providers,
     initialChatId,
     initialMessages,
     initialVisibility = 'private',
@@ -226,10 +232,12 @@ const ChatInterface = memo(
       false,
     );
 
-    const [searchProvider, _] = useLocalStorage<'exa' | 'parallel' | 'firecrawl'>(
+    const configuredProviders = useWebSearchProviders();
+    const [storedSearchProvider] = useLocalStorage<SearchProvider>(
       'scira-search-provider',
-      'firecrawl',
+      configuredProviders[0],
     );
+    const searchProvider = resolveWebSearchProvider(storedSearchProvider, configuredProviders);
 
     const [extremeSearchModel] = useLocalStorage<
       'scira-ext-1' | 'scira-ext-2' | 'scira-ext-4' | 'scira-ext-5' | 'scira-ext-6' | 'scira-ext-7' | 'scira-ext-8'
@@ -806,6 +814,12 @@ const ChatInterface = memo(
     const canEditHeader = Boolean(isOwner && shouldShowHeader);
     const headerOffsetClass =
       state === 'expanded' ? 'md:left-[calc(var(--sidebar-width))]' : 'md:left-[calc(var(--sidebar-width-icon))]';
+
+    const { data: billing } = useQuery({
+      queryKey: ['billingAvailability'],
+      queryFn: () => getBillingAvailability(),
+      staleTime: 1000 * 60 * 5,
+    });
 
     const { data: chatMeta } = useQuery({
       queryKey: ['chat-meta', effectiveChatId, user?.id],
@@ -1428,6 +1442,7 @@ const ChatInterface = memo(
           <div className="flex flex-col font-sans! items-center h-screen bg-background text-foreground transition-all duration-500 w-full overflow-x-hidden scrollbar-thin! scrollbar-thumb-muted-foreground! dark:scrollbar-thumb-muted-foreground! scrollbar-track-transparent! hover:scrollbar-thumb-foreground! dark:hover:scrollbar-thumb-foreground!">
             {/* Chat Dialogs Component */}
             <ChatDialogs
+              providers={providers}
               commandDialogOpen={chatState.commandDialogOpen}
               setCommandDialogOpen={(open) => dispatch({ type: 'SET_COMMAND_DIALOG_OPEN', payload: open })}
               showSignInPrompt={chatState.showSignInPrompt}
@@ -1540,15 +1555,17 @@ const ChatInterface = memo(
 
                         {/* Actions Section */}
                         <div className="space-y-3">
-                          <Button
-                            onClick={() => {
-                              window.location.href = '/pricing';
-                            }}
-                            className="w-full h-10 font-medium"
-                          >
-                            <HugeiconsIcon icon={Crown02Icon} size={16} className="mr-2" strokeWidth={1.5} />
-                            {isUserMax ? 'Manage Max' : 'Upgrade to Max'}
-                          </Button>
+                          {billing?.dodo && (
+                            <Button
+                              onClick={() => {
+                                window.location.href = '/pricing';
+                              }}
+                              className="w-full h-10 font-medium"
+                            >
+                              <HugeiconsIcon icon={Crown02Icon} size={16} className="mr-2" strokeWidth={1.5} />
+                              {isUserMax ? 'Manage Max' : 'Upgrade to Max'}
+                            </Button>
+                          )}
                           <Button
                             variant="outline"
                             onClick={() => {
@@ -1737,17 +1754,19 @@ const ChatInterface = memo(
                           <p className="text-xs text-muted-foreground">Resets daily at midnight UTC</p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            window.location.href = '/pricing';
-                          }}
-                          className="h-8 px-3 text-xs"
-                        >
-                          Upgrade
-                        </Button>
-                      </div>
+                      {billing?.dodo && (
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            onClick={() => {
+                              window.location.href = '/pricing';
+                            }}
+                            className="h-8 px-3 text-xs"
+                          >
+                            Upgrade
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

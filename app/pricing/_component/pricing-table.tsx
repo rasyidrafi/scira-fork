@@ -66,6 +66,8 @@ type SubscriptionDetailsResult = {
 interface PricingTableProps {
   subscriptionDetails: SubscriptionDetailsResult;
   user: ComprehensiveUserData | null;
+  polarEnabled: boolean;
+  dodoCheckout: { proSlug: string; maxSlug: string } | null;
 }
 
 const comparisonFeatures = [
@@ -92,7 +94,7 @@ const comparisonFeatures = [
   { name: 'Priority support', free: false, pro: true, max: true },
 ];
 
-export default function PricingTable({ subscriptionDetails, user }: PricingTableProps) {
+export default function PricingTable({ subscriptionDetails, user, polarEnabled, dodoCheckout }: PricingTableProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const location = useLocation();
@@ -153,6 +155,8 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
   });
 
   useEffect(() => {
+    if (!dodoCheckout) return;
+
     const fetchDiscountConfig = async () => {
       try {
         const config = await getDiscountConfigAction({
@@ -165,7 +169,7 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
       }
     };
     fetchDiscountConfig();
-  }, [location.isIndia, user?.email, derivedIsIndianStudentEmail]);
+  }, [dodoCheckout, location.isIndia, user?.email, derivedIsIndianStudentEmail]);
 
   const getStudentPrice = (isINR: boolean = false) => {
     if (!discountConfig.enabled || !discountConfig.isStudentDiscount) return null;
@@ -176,7 +180,7 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
 
   // Redeem code discount helpers
   const clampedDiscountPercent = Math.min(Math.max(discountPercent, 0), 100);
-  const hasRedeemDiscount = Boolean(redeemCode && clampedDiscountPercent > 0);
+  const hasRedeemDiscount = Boolean(dodoCheckout && redeemCode && clampedDiscountPercent > 0);
   const getRedeemPrice = (isINR: boolean = false) => {
     if (!hasRedeemDiscount) return null;
     const base = isINR ? PRICING.PRO_MONTHLY_INR : PRICING.PRO_MONTHLY;
@@ -196,7 +200,11 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
     return `/sign-up?redirect=${encodeURIComponent(redirectPath)}`;
   };
 
-  const handleCheckout = async (slug: string) => {
+  const maxCheckoutBlocked = !polarEnabled && subscriptionDetails.subscription?.status === 'active';
+
+  const handleCheckout = async (plan: 'pro' | 'max') => {
+    if (!dodoCheckout || (plan === 'max' && maxCheckoutBlocked)) return;
+    const slug = plan === 'pro' ? dodoCheckout.proSlug : dodoCheckout.maxSlug;
     if (!user) {
       router.push(getSignUpUrl());
       return;
@@ -260,9 +268,8 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
 
   const handleManageSubscription = async () => {
     try {
-      const proSource = getProAccessSource();
-      if (proSource === 'dodo') await betterauthClient.dodopayments.customer.portal();
-      else await authClient.customer.portal({});
+      if (billingPortal === 'dodo') await betterauthClient.dodopayments.customer.portal();
+      else if (billingPortal === 'polar') await authClient.customer.portal({});
     } catch (error) {
       console.error('Failed to open customer portal:', error);
       sileo.error({ title: 'Failed to open subscription management' });
@@ -293,29 +300,14 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
     }
   };
 
-  const STARTER_TIER = process.env.NEXT_PUBLIC_STARTER_TIER;
-  const STARTER_SLUG = process.env.NEXT_PUBLIC_PREMIUM_SLUG; // Dodo slug for Pro
-  const MAX_SLUG = process.env.NEXT_PUBLIC_MAX_SLUG; // Dodo slug for Max
-
-  if (!STARTER_TIER || !STARTER_SLUG) {
-    console.error('Missing required environment variables for Pro tier');
-  }
-
-  const hasPolarSubscription = () =>
-    subscriptionDetails.hasSubscription &&
-    subscriptionDetails.subscription?.productId === STARTER_TIER &&
-    subscriptionDetails.subscription?.status === 'active';
-
   const isProUser = user?.isProUser === true;
   const isMaxUser = user?.isMaxUser === true;
-  const hasDodoSubscription = () => isProUser && user?.proSource === 'dodo';
-  const hasProAccess = () => hasPolarSubscription() || hasDodoSubscription();
-
-  const getProAccessSource = () => {
-    if (hasPolarSubscription()) return 'polar';
-    if (hasDodoSubscription()) return 'dodo';
-    return null;
-  };
+  const proAccessSource = user?.proSource;
+  const hasPolarPortal = polarEnabled && subscriptionDetails.subscription?.status === 'active';
+  const hasDodoPortal = Boolean(dodoCheckout && (user?.dodoSubscription?.hasSubscriptions || proAccessSource === 'dodo'));
+  const billingPortal =
+    hasDodoPortal && (proAccessSource === 'dodo' || !hasPolarPortal) ? 'dodo' : hasPolarPortal ? 'polar' : null;
+  const canManageSubscription = billingPortal !== null;
 
   const formatDate = (date: Date) =>
     new Date(date).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
@@ -353,16 +345,20 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
             <h1 className="text-4xl sm:text-5xl font-light tracking-tight text-foreground font-be-vietnam-pro mb-4">
               Simple, <span className="font-pixel text-4xl sm:text-5xl">honest</span> pricing
             </h1>
-            <p className="text-lg text-muted-foreground mb-2">Start free. Upgrade when you need unlimited power.</p>
-            <p className="text-xs text-muted-foreground">
-              Cancel anytime &middot; No hidden fees &middot; Secure checkout
+            <p className="text-lg text-muted-foreground mb-2">
+              {dodoCheckout ? 'Start free. Upgrade when you need unlimited power.' : 'Compare Scira plans and features.'}
             </p>
+            {dodoCheckout && (
+              <p className="text-xs text-muted-foreground">
+                Cancel anytime &middot; No hidden fees &middot; Secure checkout
+              </p>
+            )}
           </div>
         </div>
       </div>
 
       {/* Redeem Code Banner — above pricing cards */}
-      {redeemCode && !hasProAccess() && (
+      {dodoCheckout && redeemCode && !isProUser && (
         <div className="max-w-5xl mx-auto px-6 pb-8">
           <div className="rounded-2xl border border-primary/20 bg-primary/5 p-5">
             <div className="flex items-start justify-between gap-4">
@@ -465,7 +461,7 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
                 </span>
               </div>
             )}
-            {!isProUser && redeemCode && (
+            {dodoCheckout && !isProUser && redeemCode && (
               <div className="absolute top-4 right-4">
                 <span className="font-pixel text-[9px] uppercase tracking-wider text-primary border border-primary px-2.5 py-1 rounded-full">
                   {clampedDiscountPercent > 0 ? `${clampedDiscountPercent}% Off` : 'Code Applied'}
@@ -493,7 +489,7 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
             {/* Pricing Display */}
             <div className="mb-8">
               {isProUser && !isMaxUser ? (
-                getProAccessSource() === 'dodo' ? (
+                proAccessSource === 'dodo' ? (
                   <div className="flex items-baseline">
                     <span className="text-5xl font-pixel tracking-tight text-foreground">
                       ₹{PRICING.PRO_MONTHLY_INR}
@@ -604,66 +600,72 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
 
             {isProUser && !isMaxUser ? (
               <div className="space-y-3">
-                <Button className="w-full h-11 rounded-xl" onClick={handleManageSubscription}>
-                  {getProAccessSource() === 'dodo' ? 'Manage payment' : 'Manage subscription'}
-                </Button>
-                {getProAccessSource() === 'polar' && subscriptionDetails.subscription && (
+                {canManageSubscription && (
+                  <Button className="w-full h-11 rounded-xl" onClick={handleManageSubscription}>
+                    {proAccessSource === 'dodo' ? 'Manage payment' : 'Manage subscription'}
+                  </Button>
+                )}
+                {proAccessSource === 'polar' && subscriptionDetails.subscription && (
                   <p className="text-xs text-muted-foreground text-center">
                     {subscriptionDetails.subscription.cancelAtPeriodEnd
                       ? `Expires ${formatDate(subscriptionDetails.subscription.currentPeriodEnd)}`
                       : `Renews ${formatDate(subscriptionDetails.subscription.currentPeriodEnd)}`}
                   </p>
                 )}
-                {getProAccessSource() === 'dodo' && user?.dodoSubscription?.expiresAt && (
+                {proAccessSource === 'dodo' && user?.dodoSubscription?.expiresAt && (
                   <p className="text-xs text-muted-foreground text-center">
                     Expires {formatDate(new Date(user.dodoSubscription.expiresAt))}
                   </p>
                 )}
               </div>
             ) : isMaxUser ? (
-              <div className="space-y-3">
-                <Button
-                  className="w-full h-11 rounded-xl"
-                  variant="outline"
-                  onClick={async () => {
-                    if (user?.proSource === 'dodo' && user?.isMaxUser) {
-                      setIsPreviewingProDowngrade(true);
-                      try {
-                        const result = await previewDowngradeToPro();
-                        if (result.success && result.preview) {
-                          setProDowngradePreview(result.preview);
-                          setShowProDowngradeConfirm(true);
-                        } else {
-                          sileo.error({ title: result.error || 'Failed to preview Pro downgrade' });
+              (proAccessSource === 'dodo' ? Boolean(dodoCheckout) : canManageSubscription) && (
+                <div className="space-y-3">
+                  <Button
+                    className="w-full h-11 rounded-xl"
+                    variant="outline"
+                    onClick={async () => {
+                      if (user?.proSource === 'dodo' && user?.isMaxUser) {
+                        setIsPreviewingProDowngrade(true);
+                        try {
+                          const result = await previewDowngradeToPro();
+                          if (result.success && result.preview) {
+                            setProDowngradePreview(result.preview);
+                            setShowProDowngradeConfirm(true);
+                          } else {
+                            sileo.error({ title: result.error || 'Failed to preview Pro downgrade' });
+                          }
+                        } catch {
+                          sileo.error({ title: 'Failed to preview Pro downgrade' });
+                        } finally {
+                          setIsPreviewingProDowngrade(false);
                         }
-                      } catch {
-                        sileo.error({ title: 'Failed to preview Pro downgrade' });
-                      } finally {
-                        setIsPreviewingProDowngrade(false);
+                        return;
                       }
-                      return;
-                    }
-                    handleManageSubscription();
-                  }}
-                  disabled={isPreviewingProDowngrade || isDowngradingToPro}
-                >
-                  {isPreviewingProDowngrade || isDowngradingToPro ? 'Loading...' : 'Downgrade to Pro'}
-                </Button>
-                <p className="text-xs text-center text-muted-foreground">
-                  {user?.proSource === 'dodo'
-                    ? 'Switch back to Pro with a prorated plan change preview.'
-                    : 'Manage your subscription to change plans.'}
-                </p>
-              </div>
+                      handleManageSubscription();
+                    }}
+                    disabled={isPreviewingProDowngrade || isDowngradingToPro}
+                  >
+                    {isPreviewingProDowngrade || isDowngradingToPro ? 'Loading...' : 'Downgrade to Pro'}
+                  </Button>
+                  <p className="text-xs text-center text-muted-foreground">
+                    {user?.proSource === 'dodo'
+                      ? 'Switch back to Pro with a prorated plan change preview.'
+                      : 'Manage your subscription to change plans.'}
+                  </p>
+                </div>
+              )
+            ) : !dodoCheckout ? (
+              <p className="text-xs text-center text-muted-foreground">Checkout is unavailable.</p>
             ) : !user ? (
-              <Button className="w-full h-11 rounded-xl group" onClick={() => handleCheckout(STARTER_SLUG!)}>
+              <Button className="w-full h-11 rounded-xl group" onClick={() => handleCheckout('pro')}>
                 Sign up for Pro <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-1 transition-transform" />
               </Button>
             ) : (
               <div className="space-y-3">
                 <Button
                   className="w-full h-11 rounded-xl group"
-                  onClick={() => handleCheckout(STARTER_SLUG!)}
+                  onClick={() => handleCheckout('pro')}
                   disabled={location.loading}
                 >
                   {location.loading
@@ -770,17 +772,25 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
 
             {isMaxUser ? (
               <div className="space-y-3">
-                <Button className="w-full h-11 rounded-xl" onClick={handleManageSubscription}>
-                  Manage subscription
-                </Button>
-                {getProAccessSource() === 'dodo' && user?.dodoSubscription?.expiresAt && (
+                {canManageSubscription && (
+                  <Button className="w-full h-11 rounded-xl" onClick={handleManageSubscription}>
+                    Manage subscription
+                  </Button>
+                )}
+                {proAccessSource === 'dodo' && user?.dodoSubscription?.expiresAt && (
                   <p className="text-xs text-muted-foreground text-center">
                     Expires {formatDate(new Date(user.dodoSubscription.expiresAt))}
                   </p>
                 )}
               </div>
+            ) : !dodoCheckout ? (
+              <p className="text-xs text-center text-muted-foreground">Checkout is unavailable.</p>
+            ) : maxCheckoutBlocked ? (
+              <p className="text-xs text-center text-muted-foreground">
+                Max checkout is unavailable while your Polar subscription is active.
+              </p>
             ) : !user ? (
-              <Button className="w-full h-11 rounded-xl group" onClick={() => handleCheckout(MAX_SLUG!)}>
+              <Button className="w-full h-11 rounded-xl group" onClick={() => handleCheckout('max')}>
                 Sign up for Max <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-1 transition-transform" />
               </Button>
             ) : (
@@ -805,7 +815,7 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
                       }
                       return;
                     }
-                    handleCheckout(MAX_SLUG!);
+                    handleCheckout('max');
                   }}
                   disabled={location.loading || isChangingToMax || isPreviewingMaxUpgrade}
                 >
@@ -1010,22 +1020,24 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
       </AlertDialog>
 
       {/* Trust Signals */}
-      <div className="max-w-4xl mx-auto px-6 pb-16">
-        <div className="flex flex-wrap items-center justify-center gap-6 text-xs text-muted-foreground">
-          <div className="flex items-center gap-1.5">
-            <Shield className="w-3.5 h-3.5" /> Secure checkout
-          </div>
-          <div className="flex items-center gap-1.5">
-            <Zap className="w-3.5 h-3.5" /> Instant activation
-          </div>
-          <div className="flex items-center gap-1.5">
-            <X className="w-3.5 h-3.5" /> Cancel anytime
+      {dodoCheckout && (
+        <div className="max-w-4xl mx-auto px-6 pb-16">
+          <div className="flex flex-wrap items-center justify-center gap-6 text-xs text-muted-foreground">
+            <div className="flex items-center gap-1.5">
+              <Shield className="w-3.5 h-3.5" /> Secure checkout
+            </div>
+            <div className="flex items-center gap-1.5">
+              <Zap className="w-3.5 h-3.5" /> Instant activation
+            </div>
+            <div className="flex items-center gap-1.5">
+              <X className="w-3.5 h-3.5" /> Cancel anytime
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Student Discount */}
-      {!hasStudentDiscount() && (
+      {dodoCheckout && !hasStudentDiscount() && (
         <div className="max-w-4xl mx-auto px-6 pb-16">
           <div className="rounded-xl border border-border/60 divide-y divide-border/40">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 p-4">
@@ -1192,27 +1204,33 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
           </div>
 
           <ProAccordion type="single" collapsible className="w-full">
-            <ProAccordionItem value="q1">
-              <ProAccordionTrigger>Can I cancel anytime?</ProAccordionTrigger>
-              <ProAccordionContent>
-                Yes. Cancel from your account settings or billing portal. You keep Pro access until the end of your
-                billing period.
-              </ProAccordionContent>
-            </ProAccordionItem>
-            <ProAccordionItem value="q2">
-              <ProAccordionTrigger>How does the student discount work?</ProAccordionTrigger>
-              <ProAccordionContent>
-                Sign up with a university email (.edu, .ac.in, .ac.uk, etc.) and the discount is applied automatically
-                at checkout. No verification code needed. Note: Student discount only applies to the Pro plan.
-              </ProAccordionContent>
-            </ProAccordionItem>
-            <ProAccordionItem value="q3">
-              <ProAccordionTrigger>What payment methods do you accept?</ProAccordionTrigger>
-              <ProAccordionContent>
-                Credit/debit cards, UPI, PayPal, Apple Pay, Google Pay, Amazon Pay, Klarna, Affirm, SEPA, ACH, and more.
-                Indian users can also pay via UPI and net banking.
-              </ProAccordionContent>
-            </ProAccordionItem>
+            {(polarEnabled || dodoCheckout) && (
+              <ProAccordionItem value="q1">
+                <ProAccordionTrigger>Can I cancel anytime?</ProAccordionTrigger>
+                <ProAccordionContent>
+                  Yes. Cancel from your account settings or billing portal. You keep Pro access until the end of your
+                  billing period.
+                </ProAccordionContent>
+              </ProAccordionItem>
+            )}
+            {dodoCheckout && (
+              <>
+                <ProAccordionItem value="q2">
+                  <ProAccordionTrigger>How does the student discount work?</ProAccordionTrigger>
+                  <ProAccordionContent>
+                    Sign up with a university email (.edu, .ac.in, .ac.uk, etc.) and the discount is applied automatically
+                    at checkout. No verification code needed. Note: Student discount only applies to the Pro plan.
+                  </ProAccordionContent>
+                </ProAccordionItem>
+                <ProAccordionItem value="q3">
+                  <ProAccordionTrigger>What payment methods do you accept?</ProAccordionTrigger>
+                  <ProAccordionContent>
+                    Credit/debit cards, UPI, PayPal, Apple Pay, Google Pay, Amazon Pay, Klarna, Affirm, SEPA, ACH, and more.
+                    Indian users can also pay via UPI and net banking.
+                  </ProAccordionContent>
+                </ProAccordionItem>
+              </>
+            )}
             <ProAccordionItem value="q4">
               <ProAccordionTrigger>Is there a refund policy?</ProAccordionTrigger>
               <ProAccordionContent>
@@ -1225,39 +1243,41 @@ export default function PricingTable({ subscriptionDetails, user }: PricingTable
       </div>
 
       {/* Final CTA */}
-      <div className="border-t border-border/50 bg-muted/10">
-        <div className="max-w-4xl mx-auto px-6 py-16 text-center">
-          <h2 className="text-2xl font-light tracking-tight font-be-vietnam-pro mb-3">
-            Ready to unlock <span className="font-pixel text-2xl">unlimited</span> research?
-          </h2>
-          <p className="text-sm text-muted-foreground mb-8 max-w-md mx-auto">
-            Join 100K+ users who research and get things done with Scira.
-          </p>
-          <div className="flex items-center justify-center gap-3">
-            <Button
-              className="rounded-full px-8 h-11"
-              onClick={() => !hasProAccess() && (user ? handleCheckout(STARTER_SLUG!) : router.push(getSignUpUrl()))}
-            >
-              {isMaxUser ? "You're on Max" : hasProAccess() ? 'Upgrade to Max' : 'Get Pro now'}{' '}
-              <ArrowRight className="w-3.5 h-3.5 ml-2" />
-            </Button>
+      {dodoCheckout && (
+        <div className="border-t border-border/50 bg-muted/10">
+          <div className="max-w-4xl mx-auto px-6 py-16 text-center">
+            <h2 className="text-2xl font-light tracking-tight font-be-vietnam-pro mb-3">
+              Ready to unlock <span className="font-pixel text-2xl">unlimited</span> research?
+            </h2>
+            <p className="text-sm text-muted-foreground mb-8 max-w-md mx-auto">
+              Join 100K+ users who research and get things done with Scira.
+            </p>
+            <div className="flex items-center justify-center gap-3">
+              <Button
+                className="rounded-full px-8 h-11"
+                onClick={() => !isProUser && (user ? handleCheckout('pro') : router.push(getSignUpUrl()))}
+              >
+                {isMaxUser ? "You're on Max" : isProUser ? 'Upgrade to Max' : 'Get Pro now'}{' '}
+                <ArrowRight className="w-3.5 h-3.5 ml-2" />
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground mt-6">
+              By subscribing, you agree to our{' '}
+              <Link href="/terms" className="text-foreground hover:underline underline-offset-2">
+                Terms
+              </Link>{' '}
+              and{' '}
+              <Link href="/privacy-policy" className="text-foreground hover:underline underline-offset-2">
+                Privacy Policy
+              </Link>
+              . Questions?{' '}
+              <a href="mailto:zaid@scira.ai" className="text-foreground hover:underline underline-offset-2">
+                zaid@scira.ai
+              </a>
+            </p>
           </div>
-          <p className="text-xs text-muted-foreground mt-6">
-            By subscribing, you agree to our{' '}
-            <Link href="/terms" className="text-foreground hover:underline underline-offset-2">
-              Terms
-            </Link>{' '}
-            and{' '}
-            <Link href="/privacy-policy" className="text-foreground hover:underline underline-offset-2">
-              Privacy Policy
-            </Link>
-            . Questions?{' '}
-            <a href="mailto:zaid@scira.ai" className="text-foreground hover:underline underline-offset-2">
-              zaid@scira.ai
-            </a>
-          </p>
         </div>
-      </div>
+      )}
 
       {/* Page Footer */}
       <footer className="border-t border-border/50">

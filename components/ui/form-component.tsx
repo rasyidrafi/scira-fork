@@ -1,5 +1,7 @@
 /* eslint-disable @next/next/no-img-element */
 // /components/ui/form-component.tsx
+import { useWebSearchProviders } from '@/components/web-search-providers';
+import { resolveWebSearchProvider } from '@/lib/search/web-search-providers';
 import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { sileo } from 'sileo';
@@ -47,13 +49,13 @@ import {
 import { MagicWandIcon } from '@/components/ui/magic-wand-icon';
 import { MagicEditIcon } from '@/components/ui/magic-edit-icon';
 import { ProcessorIcon } from '@/components/ui/processor-icon';
-import { Dialog, DialogContent, DialogTitle, DialogHeader, DialogDescription } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogTitle, DialogHeader, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { cn, SearchGroup, SearchGroupId, getSearchGroups, SearchProvider } from '@/lib/utils';
 
 import { track } from '@vercel/analytics';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { ComprehensiveUserData } from '@/hooks/use-user-data';
-import { enhancePrompt, getDiscountConfigAction, getUserCountryCode } from '@/app/actions';
+import { enhancePrompt, getDiscountConfigAction, getUserCountryCode, getBillingAvailability } from '@/app/actions';
 import { DiscountConfig } from '@/lib/discount';
 import { PRICING, SEARCH_LIMITS } from '@/lib/constants';
 import { LockIcon, Eye, Brain, FilePdf, MagnifyingGlassIcon } from '@phosphor-icons/react';
@@ -452,6 +454,11 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = React.memo(
       };
     }, []);
 
+    const { data: billing, isPending: isBillingPending, isError: isBillingError, isFetching: isBillingFetching, refetch: refetchBilling } = useQuery({
+      queryKey: ['billingAvailability'],
+      queryFn: () => getBillingAvailability(),
+      staleTime: 1000 * 60 * 5,
+    });
     const availableModels = useMemo(() => getFilteredModels(countryCode || undefined), [countryCode]);
 
     const [showUpgradeDialogState, setShowUpgradeDialogState] = useState(false);
@@ -484,6 +491,9 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = React.memo(
       () => (selectedProModel ? requiresMaxSubscription(selectedProModel.value) : false),
       [selectedProModel],
     );
+    const canCheckoutUpgrade =
+      billing?.dodo &&
+      !(selectedRequiresMax && !billing.polar && user?.polarSubscription?.status === 'active');
     const setSelectedProModel = useCallback((model: (typeof models)[0] | null) => {
       const value = model?.value ?? null;
       modelUpgradeDialogModelValueCache = value;
@@ -1512,7 +1522,7 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = React.memo(
             )}
 
             {/* Upgrade Banner (for non-pro users) */}
-            {!isProUser && (
+            {!isProUser && billing?.dodo && (
               <div
                 onClick={() => {
                   setShowUpgradeDialog(true);
@@ -1720,128 +1730,155 @@ const ModelSwitcher: React.FC<ModelSwitcherProps> = React.memo(
             if (nextOpen) setShowUpgradeDialog(true);
           }}
         >
-          <DialogContent
-            className="sm:max-w-[400px] p-0 gap-0 overflow-hidden"
-            showCloseButton={false}
-            onInteractOutside={(event) => event.preventDefault()}
-            onFocusOutside={(event) => event.preventDefault()}
-          >
-            {/* Hero */}
-            <div className="relative px-6 pt-8 pb-6 text-center">
-              <div className="absolute inset-0 bg-[url('/placeholder.png')] bg-cover bg-center">
-                <div className="absolute inset-0 bg-linear-to-t from-background via-background/80 to-background/40" />
-              </div>
-              <div className="relative z-10">
-                {selectedProModel?.label ? (
-                  <div className="space-y-1.5">
-                    <p className="text-lg font-semibold tracking-tight">{selectedProModel.label}</p>
-                    <div className="flex items-center justify-center gap-1.5">
-                      <span className="text-xs text-muted-foreground">requires</span>
-                      {selectedRequiresMax ? (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-primary/10 text-primary leading-none uppercase tracking-wider">
-                          Max
-                        </span>
-                      ) : (
-                        <ProBadge />
-                      )}
+          {canCheckoutUpgrade ? (
+            <DialogContent
+              className="sm:max-w-[400px] p-0 gap-0 overflow-hidden"
+              showCloseButton={false}
+              onInteractOutside={(event) => event.preventDefault()}
+              onFocusOutside={(event) => event.preventDefault()}
+            >
+              {/* Hero */}
+              <div className="relative px-6 pt-8 pb-6 text-center">
+                <div className="absolute inset-0 bg-[url('/placeholder.png')] bg-cover bg-center">
+                  <div className="absolute inset-0 bg-linear-to-t from-background via-background/80 to-background/40" />
+                </div>
+                <div className="relative z-10">
+                  {selectedProModel?.label ? (
+                    <div className="space-y-1.5">
+                      <p className="text-lg font-semibold tracking-tight">{selectedProModel.label}</p>
+                      <div className="flex items-center justify-center gap-1.5">
+                        <span className="text-xs text-muted-foreground">requires</span>
+                        {selectedRequiresMax ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-primary/10 text-primary leading-none uppercase tracking-wider">
+                            Max
+                          </span>
+                        ) : (
+                          <ProBadge />
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-center gap-2">
-                    <p className="text-3xl font-semibold tracking-tight font-be-vietnam-pro">scira</p>
-                    <ProBadge />
-                  </div>
-                )}
-
-                <div className="flex items-baseline justify-center gap-1.5 mt-4">
-                  {selectedRequiresMax ? (
-                    <span className="text-2xl font-bold">$60</span>
-                  ) : pricing.usd.hasDiscount ? (
-                    <>
-                      <span className="text-sm text-muted-foreground line-through">${pricing.usd.originalPrice}</span>
-                      <span className="text-2xl font-bold">${pricing.usd.finalPrice.toFixed(2)}</span>
-                    </>
                   ) : (
-                    <span className="text-2xl font-bold">${pricing.usd.finalPrice}</span>
+                    <div className="flex items-center justify-center gap-2">
+                      <p className="text-3xl font-semibold tracking-tight font-be-vietnam-pro">scira</p>
+                      <ProBadge />
+                    </div>
                   )}
-                  <span className="font-pixel text-[10px] text-muted-foreground/50 uppercase tracking-wider">/mo</span>
+
+                  <div className="flex items-baseline justify-center gap-1.5 mt-4">
+                    {selectedRequiresMax ? (
+                      <span className="text-2xl font-bold">$60</span>
+                    ) : pricing.usd.hasDiscount ? (
+                      <>
+                        <span className="text-sm text-muted-foreground line-through">${pricing.usd.originalPrice}</span>
+                        <span className="text-2xl font-bold">${pricing.usd.finalPrice.toFixed(2)}</span>
+                      </>
+                    ) : (
+                      <span className="text-2xl font-bold">${pricing.usd.finalPrice}</span>
+                    )}
+                    <span className="font-pixel text-[10px] text-muted-foreground/50 uppercase tracking-wider">/mo</span>
+                  </div>
                 </div>
               </div>
-            </div>
 
-            {/* Features */}
-            <div className="px-6 pb-6 space-y-4">
-              <div className="rounded-xl border border-border/60 overflow-hidden grid grid-cols-2">
-                {(selectedRequiresMax
-                  ? [
-                      { title: 'All paid features', desc: 'Unlimited searches & more' },
-                      { title: 'Claude 4.6 Opus', desc: 'Most advanced Anthropic LLM' },
-                      { title: 'Claude 4.6 Opus Thinking', desc: 'With extended reasoning' },
-                      { title: 'Claude 4.5 Opus', desc: 'Previous advanced LLM' },
-                      { title: 'Claude 4.6 Sonnet', desc: 'Latest Sonnet model' },
-                      { title: 'Claude 4.5 Haiku', desc: 'Fast and efficient' },
-                      { title: '1M context window', desc: 'For Anthropic models' },
-                      { title: 'Canvas support', desc: 'Visualization mode' },
-                    ]
-                  : [
-                      { title: 'All standard AI models', desc: 'GPT-5.2, Gemini 3.1, Grok 4.1' },
-                      { title: 'Unlimited searches', desc: 'No daily limits' },
-                      { title: 'Extreme research', desc: 'Multi-step deep analysis' },
-                      { title: 'Voice mode', desc: 'Hands-free conversations' },
-                      { title: 'XQL', desc: 'Natural language X search' },
-                      { title: 'Lookout', desc: 'Scheduled monitoring' },
-                      { title: 'Connectors', desc: 'Drive, Notion, OneDrive' },
-                      { title: 'Prompt enhance', desc: 'AI-powered optimization' },
-                    ]
-                ).map((f, i) => (
-                  <div
-                    key={f.title}
-                    className={cn(
-                      'flex items-start gap-2 p-2.5',
-                      i % 2 === 0 && 'border-r border-border/40',
-                      i < 6 && 'border-b border-border/40',
-                    )}
-                  >
-                    <CheckIcon className="size-3 text-primary shrink-0 mt-0.5" />
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-medium leading-tight">{f.title}</p>
-                      <p className="font-pixel text-[8px] text-muted-foreground/50 uppercase tracking-wider mt-0.5">
-                        {f.desc}
-                      </p>
+              {/* Features */}
+              <div className="px-6 pb-6 space-y-4">
+                <div className="rounded-xl border border-border/60 overflow-hidden grid grid-cols-2">
+                  {(selectedRequiresMax
+                    ? [
+                        { title: 'All paid features', desc: 'Unlimited searches & more' },
+                        { title: 'Claude 4.6 Opus', desc: 'Most advanced Anthropic LLM' },
+                        { title: 'Claude 4.6 Opus Thinking', desc: 'With extended reasoning' },
+                        { title: 'Claude 4.5 Opus', desc: 'Previous advanced LLM' },
+                        { title: 'Claude 4.6 Sonnet', desc: 'Latest Sonnet model' },
+                        { title: 'Claude 4.5 Haiku', desc: 'Fast and efficient' },
+                        { title: '1M context window', desc: 'For Anthropic models' },
+                        { title: 'Canvas support', desc: 'Visualization mode' },
+                      ]
+                    : [
+                        { title: 'All standard AI models', desc: 'GPT-5.2, Gemini 3.1, Grok 4.1' },
+                        { title: 'Unlimited searches', desc: 'No daily limits' },
+                        { title: 'Extreme research', desc: 'Multi-step deep analysis' },
+                        { title: 'Voice mode', desc: 'Hands-free conversations' },
+                        { title: 'XQL', desc: 'Natural language X search' },
+                        { title: 'Lookout', desc: 'Scheduled monitoring' },
+                        { title: 'Connectors', desc: 'Drive, Notion, OneDrive' },
+                        { title: 'Prompt enhance', desc: 'AI-powered optimization' },
+                      ]
+                  ).map((f, i) => (
+                    <div
+                      key={f.title}
+                      className={cn(
+                        'flex items-start gap-2 p-2.5',
+                        i % 2 === 0 && 'border-r border-border/40',
+                        i < 6 && 'border-b border-border/40',
+                      )}
+                    >
+                      <CheckIcon className="size-3 text-primary shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium leading-tight">{f.title}</p>
+                        <p className="font-pixel text-[8px] text-muted-foreground/50 uppercase tracking-wider mt-0.5">
+                          {f.desc}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
+
+                {billing?.dodo && (
+                  <Button
+                    onClick={() => {
+                      window.location.href = '/pricing';
+                    }}
+                    className="w-full rounded-lg h-9"
+                  >
+                    {selectedRequiresMax ? 'Upgrade to Max' : 'Upgrade to Pro'}
+                  </Button>
+                )}
+
+                {billing?.dodo && selectedRequiresMax && isProUser && (
+                  <p className="text-[10px] text-center text-muted-foreground/60 leading-relaxed">
+                    Your existing paid subscription will be automatically cancelled once Max is activated.
+                  </p>
+                )}
+
+                <div className="flex items-center justify-center gap-3">
+                  <p className="font-pixel text-[9px] text-muted-foreground/40 uppercase tracking-wider">
+                    Cancel anytime · Secure payment
+                  </p>
+                </div>
+
+                <button
+                  onClick={() => setShowUpgradeDialog(false)}
+                  className="w-full text-xs text-muted-foreground/50 hover:text-muted-foreground transition-colors py-1"
+                >
+                  Not now
+                </button>
               </div>
-
-              <Button
-                onClick={() => {
-                  window.location.href = '/pricing';
-                }}
-                className="w-full rounded-lg h-9"
-              >
-                {selectedRequiresMax ? 'Upgrade to Max' : 'Upgrade to Pro'}
-              </Button>
-
-              {selectedRequiresMax && isProUser && (
-                <p className="text-[10px] text-center text-muted-foreground/60 leading-relaxed">
-                  Your existing paid subscription will be automatically cancelled once Max is activated.
-                </p>
-              )}
-
-              <div className="flex items-center justify-center gap-3">
-                <p className="font-pixel text-[9px] text-muted-foreground/40 uppercase tracking-wider">
-                  Cancel anytime · Secure payment
-                </p>
-              </div>
-
-              <button
-                onClick={() => setShowUpgradeDialog(false)}
-                className="w-full text-xs text-muted-foreground/50 hover:text-muted-foreground transition-colors py-1"
-              >
-                Not now
-              </button>
-            </div>
-          </DialogContent>
+            </DialogContent>
+          ) : (
+            <DialogContent showCloseButton={false}>
+              <DialogHeader>
+                <DialogTitle>Paid model</DialogTitle>
+                <DialogDescription>
+                  {isBillingPending && 'Checking checkout availability…'}
+                  {!billing && isBillingError && 'Could not check checkout availability. Please try again.'}
+                  {billing && (billing.dodo
+                    ? 'Max checkout is unavailable while your Polar subscription is active.'
+                    : 'Checkout is currently unavailable.')}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setShowUpgradeDialog(false)}>
+                  Close
+                </Button>
+                {!billing && isBillingError && (
+                  <Button disabled={isBillingFetching} onClick={() => void refetchBilling()}>
+                    Try again
+                  </Button>
+                )}
+              </DialogFooter>
+            </DialogContent>
+          )}
         </Dialog>
 
         {/* Sign In Dialog */}
@@ -2732,28 +2769,6 @@ const McpServerSelector: React.FC<McpServerSelectorProps> = React.memo(({ user, 
 
 McpServerSelector.displayName = 'McpServerSelector';
 
-const WEB_SEARCH_PROVIDERS: Array<{
-  value: SearchProvider;
-  label: string;
-  description: string;
-}> = [
-  {
-    value: 'exa',
-    label: 'Exa',
-    description: 'Enhanced and faster neural web search with images and filtering.',
-  },
-  {
-    value: 'firecrawl',
-    label: 'Firecrawl',
-    description: 'Web, news, and image search with content scraping capabilities.',
-  },
-  {
-    value: 'parallel',
-    label: 'Parallel AI',
-    description: 'Base and premium web search with Parallel’s Firecrawl image support.',
-  },
-];
-
 const GroupModeToggle: React.FC<GroupSelectorProps> = React.memo(
   ({ selectedGroup, onGroupSelect, onOpenSettings, isProUser, isAuthenticated, usageData, onShowUpgrade }) => {
     const [open, setOpen] = useState(false);
@@ -2769,12 +2784,9 @@ const GroupModeToggle: React.FC<GroupSelectorProps> = React.memo(
     );
 
     // Get search provider from localStorage with reactive updates
-    const [searchProvider, setSearchProvider] = useLocalStorage<SearchProvider>('scira-search-provider', 'exa');
-    const [providerMenuOpen, setProviderMenuOpen] = useState(false);
-    const currentProviderOption = useMemo(
-      () => WEB_SEARCH_PROVIDERS.find((option) => option.value === searchProvider) ?? WEB_SEARCH_PROVIDERS[0],
-      [searchProvider],
-    );
+    const configuredProviders = useWebSearchProviders();
+    const [storedSearchProvider] = useLocalStorage<SearchProvider>('scira-search-provider', configuredProviders[0]);
+    const searchProvider = resolveWebSearchProvider(storedSearchProvider, configuredProviders);
 
     // Get dynamic search groups based on the selected search provider
     const dynamicSearchGroups = useMemo(() => getSearchGroups(searchProvider), [searchProvider]);
@@ -3001,19 +3013,6 @@ const GroupModeToggle: React.FC<GroupSelectorProps> = React.memo(
         }
       }
     }, [isExtreme, onGroupSelect, dynamicSearchGroups, isAuthenticated, isProUser, extremeSearchCountExceeded]);
-
-    const handleWebProviderChange = useCallback(
-      (provider: SearchProvider) => {
-        setSearchProvider(provider);
-        const label = WEB_SEARCH_PROVIDERS.find((option) => option.value === provider)?.label ?? provider;
-        sileo.success({
-          title: `Web search provider switched to ${label}`,
-          description: 'This will be used for all future searches',
-          icon: <Search className="h-4 w-4" />,
-        });
-      },
-      [setSearchProvider],
-    );
 
     // Shared handler for group selection
     const handleGroupSelect = useCallback(
@@ -3488,7 +3487,9 @@ const FormComponent: React.FC<FormComponentProps> = ({
   const hasInteracted = useMemo(() => messages.length > 0, [messages.length]);
 
   // Search groups for the plus menu
-  const [searchProvider] = useSyncedPreferences<SearchProvider>('scira-search-provider', 'exa');
+  const configuredProviders = useWebSearchProviders();
+  const [storedSearchProvider] = useSyncedPreferences<SearchProvider>('scira-search-provider', configuredProviders[0]);
+  const searchProvider = resolveWebSearchProvider(storedSearchProvider, configuredProviders);
   const dynamicSearchGroups = useMemo(() => getSearchGroups(searchProvider), [searchProvider]);
   const [visibleModesOuter] = useSyncedPreferences<string[]>('scira-visible-modes', []);
   const [modeOrderOuter] = useSyncedPreferences<string[]>('scira-group-order', []);

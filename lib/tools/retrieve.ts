@@ -204,9 +204,9 @@ function formatSupadataResponse(metadata: SupadataMetadata, url: string, transcr
 
 
 const supadata = new Supadata({ apiKey: serverEnv.SUPADATA_API_KEY });
-const exa = new Exa(serverEnv.EXA_API_KEY as string);
-const parallel = new Parallel({ apiKey: serverEnv.PARALLEL_API_KEY });
-const firecrawl = new FirecrawlApp({ apiKey: serverEnv.FIRECRAWL_API_KEY });
+const exa = serverEnv.EXA_API_KEY ? new Exa(serverEnv.EXA_API_KEY) : undefined;
+const parallel = serverEnv.PARALLEL_API_KEY ? new Parallel({ apiKey: serverEnv.PARALLEL_API_KEY }) : undefined;
+const firecrawl = serverEnv.FIRECRAWL_API_KEY ? new FirecrawlApp({ apiKey: serverEnv.FIRECRAWL_API_KEY }) : undefined;
 
 // Helper function to retrieve content from a single URL
 async function retrieveSingleUrl(
@@ -397,30 +397,30 @@ async function retrieveSingleUrl(
     }
 
     // General web scraping with Exa/Parallel/Firecrawl
-    console.log(`Retrieving content from ${url} with Exa AI, summary: ${include_summary}, livecrawl: ${live_crawl}`);
+    console.log(`Retrieving content from ${url}, summary: ${include_summary}, livecrawl: ${live_crawl}`);
     let result;
-    let usingParallel = false;
-    let usingFirecrawl = false;
+    let usingParallel = !exa;
     let source = 'exa';
 
-    try {
-      result = await exa.getContents([url], {
-        text: true,
-        summary: include_summary ? true : undefined,
-        livecrawl: live_crawl,
-      });
+    if (exa) {
+      try {
+        result = await exa.getContents([url], {
+          text: true,
+          summary: include_summary ? true : undefined,
+          livecrawl: live_crawl,
+        });
 
-      if (!result.results || result.results.length === 0 || !result.results[0].text) {
-        console.log('Exa AI returned no content, falling back to Parallel');
+        if (!result.results || result.results.length === 0 || !result.results[0].text) {
+          console.log('Exa AI returned no content');
+          usingParallel = true;
+        }
+      } catch (exaError) {
+        console.error('Exa AI error:', exaError);
         usingParallel = true;
       }
-    } catch (exaError) {
-      console.error('Exa AI error:', exaError);
-      console.log('Falling back to Parallel');
-      usingParallel = true;
     }
 
-    if (usingParallel) {
+    if (usingParallel && parallel) {
       try {
         console.log(`Trying Parallel extract for ${url}`);
         const parallelResult = await parallel.beta.extract({
@@ -454,16 +454,13 @@ async function retrieveSingleUrl(
           }
         }
 
-        console.log('Parallel returned no content, falling back to Firecrawl');
-        usingFirecrawl = true;
+        console.log('Parallel returned no content');
       } catch (parallelError) {
         console.error('Parallel error:', parallelError);
-        console.log('Falling back to Firecrawl');
-        usingFirecrawl = true;
       }
     }
 
-    if (usingFirecrawl) {
+    if (usingParallel && firecrawl) {
       const urlWithoutHttps = url.replace(/^https?:\/\//, '');
       try {
         const scrapeResponse = await firecrawl.scrape(urlWithoutHttps, {
@@ -506,15 +503,17 @@ async function retrieveSingleUrl(
       }
     }
 
-    // Return Exa results if successful
-    const typedItem = result!.results[0] as any;
+    if (usingParallel || !result?.results[0]) {
+      throw new Error('All configured scraping methods failed to retrieve content');
+    }
+    const typedItem = result.results[0] as any;
     return {
       url,
       result: {
-        url: result!.results[0].url,
+        url: result.results[0].url,
         content: typedItem.text || typedItem.summary || '',
-        title: typedItem.title || result!.results[0].url.split('/').pop() || 'Retrieved Content',
-        description: typedItem.summary || `Content retrieved from ${result!.results[0].url}`,
+        title: typedItem.title || result.results[0].url.split('/').pop() || 'Retrieved Content',
+        description: typedItem.summary || `Content retrieved from ${result.results[0].url}`,
         author: typedItem.author || undefined,
         publishedDate: typedItem.publishedDate || undefined,
         image: typedItem.image || undefined,

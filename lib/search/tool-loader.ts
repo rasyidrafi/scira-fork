@@ -1,7 +1,5 @@
 import 'server-only';
 
-import type { SearchProvider } from '@/lib/utils';
-
 type ExtremeSearchModelId =
   | 'scira-ext-1'
   | 'scira-ext-2'
@@ -14,7 +12,7 @@ type ExtremeSearchModelId =
 interface LoadConfiguredToolsParams {
   activeToolNames: string[];
   dataStream: any;
-  searchProvider: SearchProvider | undefined;
+  searchProvider: unknown;
   timezone: string | undefined;
   contextFiles: Array<{ url: string; contentType: string; name?: string }>;
   extremeSearchModel: ExtremeSearchModelId | undefined;

@@ -1,30 +1,23 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import Exa from 'exa-js';
-import { serverEnv } from '@/env/server';
+import { configuredWebSearchProviders, serverEnv } from '@/env/server';
 import { UIMessageStreamWriter } from 'ai';
 import { ChatMessage } from '../types';
 import Parallel from 'parallel-web';
 import FirecrawlApp, { SearchResultWeb, SearchResultNews, SearchResultImages, Document } from '@mendable/firecrawl-js';
 import { all } from 'better-all';
 import { getBetterAllOptions } from '@/lib/better-all';
+import type { SearchProvider } from '@/lib/utils';
+import { resolveWebSearchProvider } from '@/lib/search/web-search-providers';
 
-// Singleton clients - initialized lazily and reused across requests
-let _searchClients: {
-  exa: Exa;
-  parallel: Parallel;
-  firecrawl: FirecrawlApp;
-} | null = null;
+let exa: Exa | undefined;
+let parallel: Parallel | undefined;
+let firecrawl: FirecrawlApp | undefined;
 
-function getSearchClients() {
-  if (!_searchClients) {
-    _searchClients = {
-      exa: new Exa(serverEnv.EXA_API_KEY),
-      parallel: new Parallel({ apiKey: serverEnv.PARALLEL_API_KEY }),
-      firecrawl: new FirecrawlApp({ apiKey: serverEnv.FIRECRAWL_API_KEY }),
-    };
-  }
-  return _searchClients;
+function getFirecrawl() {
+  const key = serverEnv.FIRECRAWL_API_KEY;
+  if (key) return (firecrawl ??= new FirecrawlApp({ apiKey: key }));
 }
 
 const extractDomain = (url: string | null | undefined): string => {
@@ -96,6 +89,8 @@ interface SearchStrategy {
       topics: ('general' | 'news')[];
       quality: ('default' | 'best')[];
       startDates?: (string | null)[];
+      language?: string;
+      location?: string;
       dataStream?: UIMessageStreamWriter<ChatMessage>;
     },
   ): Promise<{ searches: Array<{ query: string; results: any[]; images: any[] }> }>;
@@ -114,7 +109,7 @@ const formatDateForFirecrawl = (dateStr: string): string => {
 class ParallelSearchStrategy implements SearchStrategy {
   constructor(
     private parallel: Parallel,
-    private firecrawl: FirecrawlApp,
+    private firecrawl?: FirecrawlApp,
   ) {}
 
   async search(
@@ -177,7 +172,7 @@ class ParallelSearchStrategy implements SearchStrategy {
               },
               firecrawlImages: async function () {
                 return firecrawl
-                  .search(query, {
+                  ?.search(query, {
                     sources: ['images'],
                     limit: 3,
                     scrapeOptions: {
@@ -443,7 +438,7 @@ class FirecrawlSearchStrategy implements SearchStrategy {
 class ExaSearchStrategy implements SearchStrategy {
   constructor(
     private exa: Exa,
-    private firecrawl: FirecrawlApp,
+    private firecrawl?: FirecrawlApp,
   ) {}
 
   async search(
@@ -505,7 +500,7 @@ class ExaSearchStrategy implements SearchStrategy {
             },
             firecrawlImages: async function () {
               return firecrawl
-                .search(query, {
+                ?.search(query, {
                   sources: ['images'],
                   limit: 8,
                   scrapeOptions: {
@@ -592,38 +587,112 @@ class ExaSearchStrategy implements SearchStrategy {
   }
 }
 
-// Search provider factory
-const WEB_SEARCH_PROVIDERS = ['exa', 'parallel', 'firecrawl'] as const;
-type WebSearchProvider = (typeof WEB_SEARCH_PROVIDERS)[number];
+const tinyFishSearchResponse = z.object({ results: z.array(z.unknown()) });
+const tinyFishSearchHit = z.object({
+  url: z.url({ protocol: /^https?$/ }),
+  title: z.string().nullish(),
+  snippet: z.string().nullish(),
+  date: z.string().nullish(),
+});
 
-const normalizeWebSearchProvider = (provider: string): WebSearchProvider => {
-  if (provider === 'parallel' || provider === 'firecrawl' || provider === 'exa') {
-    return provider;
+class TinyFishSearchStrategy implements SearchStrategy {
+  constructor(private apiKey: string) {}
+
+  async search(queries: string[], options: Parameters<SearchStrategy['search']>[1]) {
+    const searches = await Promise.all(
+      queries.map(async (query, index) => {
+        const progress = { query, index, total: queries.length, imagesCount: 0 };
+        options.dataStream?.write({
+          type: 'data-query_completion',
+          data: { ...progress, status: 'started', resultsCount: 0 },
+        });
+
+        try {
+          const topic = options.topics[index] ?? options.topics[0] ?? 'general';
+          const maxResults = options.maxResults[index] || options.maxResults[0] || 10;
+          const startDate = options.startDates?.[index] ?? options.startDates?.[0];
+          const url = new URL('https://api.search.tinyfish.ai/');
+          url.searchParams.set('query', query);
+          url.searchParams.set('domain_type', topic === 'news' ? 'news' : 'web');
+          if (startDate) url.searchParams.set('after_date', startDate);
+          if (options.language) url.searchParams.set('language', options.language);
+          if (options.location) url.searchParams.set('location', options.location);
+
+          const response = await fetch(url, {
+            headers: { 'X-API-Key': this.apiKey },
+            redirect: 'error',
+            signal: AbortSignal.timeout(15_000),
+          });
+          if (!response.ok) throw new Error(`TinyFish returned HTTP ${response.status}`);
+
+          const parsed = tinyFishSearchResponse.safeParse(await response.json());
+          if (!parsed.success) throw new Error('Invalid TinyFish search response');
+
+          const results = deduplicateByDomainAndUrl(
+            parsed.data.results.flatMap((hit) => {
+              const result = tinyFishSearchHit.safeParse(hit);
+              if (!result.success) return [];
+              const { url, title, snippet, date } = result.data;
+              return [
+                {
+                  url,
+                  title: cleanTitle(title || ''),
+                  content: (snippet || '').slice(0, 1000),
+                  published_date: date || undefined,
+                },
+              ];
+            }),
+          ).slice(0, Math.max(0, maxResults));
+
+          options.dataStream?.write({
+            type: 'data-query_completion',
+            data: { ...progress, status: 'completed', resultsCount: results.length },
+          });
+          return { query, results, images: [] };
+        } catch (error) {
+          console.error(`TinyFish search error for query "${query}":`, error);
+          options.dataStream?.write({
+            type: 'data-query_completion',
+            data: { ...progress, status: 'error', resultsCount: 0 },
+          });
+          return { query, results: [], images: [] };
+        }
+      }),
+    );
+
+    return { searches };
   }
-  return 'exa';
-};
+}
 
-const createSearchStrategy = (
-  provider: WebSearchProvider,
-  clients: {
-    exa: Exa;
-    parallel: Parallel;
-    firecrawl: FirecrawlApp;
-  },
-): SearchStrategy => {
-  const strategies = {
-    parallel: () => new ParallelSearchStrategy(clients.parallel, clients.firecrawl),
-    firecrawl: () => new FirecrawlSearchStrategy(clients.firecrawl),
-    exa: () => new ExaSearchStrategy(clients.exa, clients.firecrawl),
-  };
+function createSearchStrategy(provider: SearchProvider): SearchStrategy {
+  switch (provider) {
+    case 'parallel': {
+      const apiKey = serverEnv.PARALLEL_API_KEY;
+      if (apiKey) return new ParallelSearchStrategy((parallel ??= new Parallel({ apiKey })), getFirecrawl());
+      break;
+    }
+    case 'firecrawl': {
+      const client = getFirecrawl();
+      if (client) return new FirecrawlSearchStrategy(client);
+      break;
+    }
+    case 'exa': {
+      const apiKey = serverEnv.EXA_API_KEY;
+      if (apiKey) return new ExaSearchStrategy((exa ??= new Exa(apiKey)), getFirecrawl());
+      break;
+    }
+    case 'tinyfish': {
+      const apiKey = serverEnv.TINYFISH_API_KEY;
+      if (apiKey) return new TinyFishSearchStrategy(apiKey);
+      break;
+    }
+  }
+  throw new Error(`Web search provider is unavailable: ${provider}`);
+}
 
-  return strategies[provider]();
-};
-
-export function webSearchTool(
-  dataStream?: UIMessageStreamWriter<ChatMessage> | undefined,
-  searchProvider: WebSearchProvider = 'exa',
-) {
+export function webSearchTool(dataStream?: UIMessageStreamWriter<ChatMessage>, preference?: unknown) {
+  const searchProvider = resolveWebSearchProvider(preference, configuredWebSearchProviders);
+  const fallbackProvider = configuredWebSearchProviders.find((provider) => provider !== searchProvider);
   return tool({
     description: `This is the default tool of the app to be used to search the web for information with multiple queries(5-10), max results(15-20), topics, and quality.
     Very important Rules:
@@ -645,6 +714,16 @@ export function webSearchTool(
       queries: z
         .array(z.string().describe('Array of 3-5 search queries to look up on the web. Default is 5. Minimum is 3.'))
         .min(3),
+      language: z
+        .string()
+        .regex(/^[a-z]{2}$/)
+        .optional()
+        .describe('For TinyFish, use the two-letter ISO 639-1 language code of the search queries, for example fr.'),
+      location: z
+        .string()
+        .regex(/^[A-Z]{2}$/)
+        .optional()
+        .describe('For TinyFish, use a two-letter country code only when the request targets a specific country, for example CA.'),
       maxResults: z
         .array(
           z
@@ -690,16 +769,17 @@ export function webSearchTool(
       topics,
       quality,
       startDates,
+      language,
+      location,
     }: {
       queries: string[];
       maxResults?: (number | undefined)[];
       topics?: ('general' | 'news' | undefined)[];
       quality?: ('default' | 'best' | undefined)[];
       startDates?: (string | null | undefined)[];
+      language?: string;
+      location?: string;
     }) => {
-      // Use singleton clients (initialized at module level for reuse)
-      const clients = getSearchClients();
-
       console.log('Queries:', queries);
       console.log('Max Results:', maxResults);
       console.log('Topics:', topics);
@@ -707,9 +787,6 @@ export function webSearchTool(
       console.log('Start Dates:', startDates);
       console.log('Search Provider:', searchProvider);
 
-      // Create and use the appropriate search strategy
-      const normalizedProvider = normalizeWebSearchProvider(searchProvider);
-      const strategy = createSearchStrategy(normalizedProvider, clients);
       if (!maxResults) {
         maxResults = new Array(queries.length).fill(10);
       }
@@ -724,16 +801,50 @@ export function webSearchTool(
         topics: topics as ('general' | 'news')[],
         quality: quality as ('default' | 'best')[],
         startDates: startDates as (string | null)[] | undefined,
+        language,
+        location,
         dataStream,
       };
-      let result = await strategy.search(queries, searchOptions);
-      const hasNoResults = result.searches.every((s) => s.results.length === 0);
-      if (hasNoResults && normalizedProvider !== 'firecrawl') {
-        console.log(`${normalizedProvider} returned no results, falling back to Firecrawl`);
-        const fallbackStrategy = createSearchStrategy('firecrawl', clients);
-        result = await fallbackStrategy.search(queries, searchOptions);
+      let primaryResult: Awaited<ReturnType<SearchStrategy['search']>> | undefined;
+      try {
+        const result = await createSearchStrategy(searchProvider).search(queries, searchOptions);
+        if (!fallbackProvider || result.searches.some((search) => search.results.length > 0)) {
+          return result;
+        }
+        primaryResult = result;
+      } catch (error) {
+        if (!fallbackProvider) throw error;
+        console.warn(`Web search failed using ${searchProvider}`, error);
       }
-      return result;
+
+      console.log(`Retrying web search using ${fallbackProvider}`);
+      const primarySearches = primaryResult?.searches ?? [];
+      const hasPrimaryImages = primarySearches.some((search) => search.images.length > 0);
+      try {
+        const fallback = await createSearchStrategy(fallbackProvider).search(queries, searchOptions);
+        if (!hasPrimaryImages) return fallback;
+
+        return {
+          searches: [
+            // Strategies retain input order. Parallel may return only the first five queries.
+            ...fallback.searches.map((search, index) => {
+              const primaryImages = primarySearches[index]?.images ?? [];
+              const fallbackImageUrls = new Set(search.images.map((image) => image.url));
+              return {
+                ...search,
+                images: [...search.images, ...primaryImages.filter((image) => !fallbackImageUrls.has(image.url))],
+              };
+            }),
+            ...primarySearches.slice(fallback.searches.length).filter((search) => search.images.length > 0),
+          ],
+        };
+      } catch (error) {
+        if (primaryResult && hasPrimaryImages) {
+          console.warn(`Web search fallback failed using ${fallbackProvider}`, error);
+          return primaryResult;
+        }
+        throw error;
+      }
     },
   });
 }

@@ -1,5 +1,8 @@
 'use client';
 
+import { useWebSearchProviders } from '@/components/web-search-providers';
+import { resolveWebSearchProvider } from '@/lib/search/web-search-providers';
+
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -26,6 +29,7 @@ import { useSyncedPreferences } from '@/hooks/use-synced-preferences';
 import {
   getUserMessageCount,
   getSubDetails,
+  getBillingAvailability,
   getExtremeSearchUsageCount,
   getAgentModeUsageCountAction,
   getAnthropicUsageCountAction,
@@ -73,7 +77,7 @@ import { sileo } from 'sileo';
 import { useQuery, useMutation, useQueryClient, useInfiniteQuery } from '@tanstack/react-query';
 import { getAllMemories, deleteMemory, MemoryItem } from '@/lib/memory-actions';
 import { Loader2, Search, Zap, Pencil, Plus, MoreHorizontal, Link2Off } from 'lucide-react';
-import { getSearchGroups, type SearchGroupId } from '@/lib/utils';
+import { getSearchGroups, type SearchGroupId, type SearchProvider } from '@/lib/utils';
 import { models, PROVIDERS, getModelProvider, type ModelProvider } from '@/ai/models';
 import { cn } from '@/lib/utils';
 import { Switch } from '@/components/ui/switch';
@@ -255,6 +259,13 @@ const searchProviders = [
     icon: ParallelIcon,
     default: false,
   },
+  {
+    value: 'tinyfish',
+    label: 'TinyFish',
+    description: 'Web and news search with ranked snippets and date filtering',
+    icon: Search,
+    default: false,
+  },
 ] as const;
 
 type AutoRouterRoute = {
@@ -307,10 +318,13 @@ export function PreferencesSection({
   isCustomInstructionsEnabled?: boolean;
   setIsCustomInstructionsEnabledAction?: (value: boolean | ((val: boolean) => boolean)) => void;
 }) {
-  const [searchProvider, setSearchProvider] = useSyncedPreferences<'exa' | 'parallel' | 'firecrawl'>(
+  const configuredProviders = useWebSearchProviders();
+  const [storedSearchProvider, setSearchProvider] = useSyncedPreferences<SearchProvider>(
     'scira-search-provider',
-    'exa',
+    configuredProviders[0],
   );
+  const searchProvider = resolveWebSearchProvider(storedSearchProvider, configuredProviders);
+  const availableSearchProviders = searchProviders.filter(({ value }) => configuredProviders.includes(value));
 
   const [extremeSearchModel, setExtremeSearchModel] = useSyncedPreferences<
     | 'scira-ext-1'
@@ -393,16 +407,13 @@ export function PreferencesSection({
   const enabled = isCustomInstructionsEnabled ?? true;
   const setEnabled = setIsCustomInstructionsEnabledAction ?? (() => {});
 
-  const handleSearchProviderChange = (newProvider: 'exa' | 'parallel' | 'firecrawl') => {
-    setSearchProvider(newProvider);
+  const handleSearchProviderChange = (newProvider: string) => {
+    const provider = availableSearchProviders.find(({ value }) => value === newProvider);
+    if (!provider) return;
+
+    setSearchProvider(provider.value);
     sileo.success({
-      title: `Search provider changed to ${
-        newProvider === 'exa'
-          ? 'Exa'
-          : newProvider === 'parallel'
-            ? 'Parallel AI'
-            : 'Firecrawl'
-      }`,
+      title: `Search provider changed to ${provider.label}`,
       description: 'This will be used for all future searches',
       icon: <Search className="h-4 w-4" />,
     });
@@ -690,12 +701,12 @@ export function PreferencesSection({
                   <p className="text-sm font-medium">Search Provider</p>
                   <p className="text-xs text-muted-foreground mt-0.5">Engine used for web searches</p>
                 </div>
-                <Select value={searchProvider} onValueChange={(v) => handleSearchProviderChange(v as any)}>
+                <Select value={searchProvider} onValueChange={handleSearchProviderChange}>
                   <SelectTrigger className="w-[140px] h-8 text-xs rounded-lg shrink-0">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {searchProviders.map((p) => (
+                    {availableSearchProviders.map((p) => (
                       <SelectItem key={p.value} value={p.value}>
                         <div className="flex items-center gap-2">
                           <p.icon className="size-3.5 shrink-0" />
@@ -1101,6 +1112,11 @@ export function UsageSection({ user }: any) {
   const isMobile = useMediaQuery('(max-width: 768px)');
   const isTablet = useMediaQuery('(min-width: 769px) and (max-width: 1024px)');
   const isProUser = user?.isProUser;
+  const { data: billing } = useQuery({
+    queryKey: ['billingAvailability'],
+    queryFn: () => getBillingAvailability(),
+    staleTime: 1000 * 60 * 5,
+  });
 
   // Convert time period to days
   const daysWindow = useMemo(() => {
@@ -1435,7 +1451,7 @@ export function UsageSection({ user }: any) {
         )}
 
         {/* Upgrade CTA (free users only) */}
-        {!isProUser && (
+        {!isProUser && billing?.dodo && (
           <div className="px-4 py-3 flex items-center justify-between gap-4">
             <div className="min-w-0">
               <p className="text-xs font-medium">Unlimited searches</p>
@@ -1544,6 +1560,12 @@ export function SubscriptionSection({ subscriptionData, isProUser, user }: any) 
   // Use data from user object (already cached)
   const dodoProStatus = user?.dodoProStatus || null;
 
+  const { data: billing } = useQuery({
+    queryKey: ['billingAvailability'],
+    queryFn: () => getBillingAvailability(),
+    staleTime: 1000 * 60 * 5,
+  });
+
   // Fetch Polar orders using React Query
   const { data: polarOrders, isLoading: polarOrdersLoading } = useQuery({
     queryKey: ['polarOrders', user?.id],
@@ -1563,7 +1585,7 @@ export function SubscriptionSection({ subscriptionData, isProUser, user }: any) 
         return null;
       }
     },
-    enabled: !!user?.id,
+    enabled: !!user?.id && !!billing?.polar,
     staleTime: 1000 * 60 * 5, // Cache for 5 minutes
   });
 
@@ -1584,7 +1606,7 @@ export function SubscriptionSection({ subscriptionData, isProUser, user }: any) 
         return null;
       }
     },
-    enabled: !!user?.id,
+    enabled: !!user?.id && !!billing?.dodo,
     staleTime: 1000 * 60 * 5, // Cache for 5 minutes
   });
 
@@ -1685,16 +1707,7 @@ export function SubscriptionSection({ subscriptionData, isProUser, user }: any) 
   }
 
   const handleManageSubscription = async () => {
-    // Determine the subscription source
-    const getProAccessSource = () => {
-      if (hasActiveSubscription) return 'polar';
-      if (hasDodoProStatus) return 'dodo';
-      return null;
-    };
-
-    const proSource = getProAccessSource();
-
-    console.log('proSource', proSource);
+    if (!proSource || !billing?.[proSource]) return;
 
     try {
       setIsManagingSubscription(true);
@@ -1742,7 +1755,9 @@ export function SubscriptionSection({ subscriptionData, isProUser, user }: any) 
   // Check for active status from either source
   const hasActiveSubscription =
     subscriptionData?.hasSubscription && subscriptionData?.subscription?.status === 'active';
-  const hasDodoProStatus = dodoProStatus?.isProUser || (user?.proSource === 'dodo' && user?.isProUser);
+  const hasDodoProStatus =
+    dodoProStatus?.isProUser || user?.dodoSubscription?.hasSubscriptions || (user?.proSource === 'dodo' && user?.isProUser);
+  const proSource = hasActiveSubscription && billing?.polar ? 'polar' : hasDodoProStatus && billing?.dodo ? 'dodo' : null;
   const isProUserActive = hasActiveSubscription || hasDodoProStatus;
   const subscription = subscriptionData?.subscription;
 
@@ -1817,7 +1832,7 @@ export function SubscriptionSection({ subscriptionData, isProUser, user }: any) 
                 </div>
               )}
             </div>
-            {(hasActiveSubscription || hasDodoProStatus) && (
+            {proSource && billing?.[proSource] && (
               <Button
                 variant="secondary"
                 onClick={handleManageSubscription}
@@ -1867,19 +1882,20 @@ export function SubscriptionSection({ subscriptionData, isProUser, user }: any) 
                       isMobile ? 'text-[11px] mt-1' : 'text-xs mt-1',
                     )}
                   >
-                    Your Pro access expires in {daysUntilExpiration} {daysUntilExpiration === 1 ? 'day' : 'days'}. Renew
-                    now to continue enjoying unlimited features.
+                    Your Pro access expires in {daysUntilExpiration} {daysUntilExpiration === 1 ? 'day' : 'days'}.
                   </p>
-                  <Button
-                    asChild
-                    size="sm"
-                    className={cn(
-                      'mt-2 bg-yellow-600 hover:bg-yellow-700 text-white',
-                      isMobile ? 'h-7 text-xs' : 'h-8',
-                    )}
-                  >
-                    <Link href="/pricing">Renew Pro Access</Link>
-                  </Button>
+                  {billing?.dodo && (
+                    <Button
+                      asChild
+                      size="sm"
+                      className={cn(
+                        'mt-2 bg-yellow-600 hover:bg-yellow-700 text-white',
+                        isMobile ? 'h-7 text-xs' : 'h-8',
+                      )}
+                    >
+                      <Link href="/pricing">Renew Pro Access</Link>
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1903,22 +1919,26 @@ export function SubscriptionSection({ subscriptionData, isProUser, user }: any) 
               />
             </div>
             <h3 className={cn('font-semibold mb-1', isMobile ? 'text-sm' : 'text-base')}>No Active Plan</h3>
-            <p className={cn('text-muted-foreground mb-5', isMobile ? 'text-[11px]' : 'text-xs')}>
-              Upgrade to <span className="font-pixel text-xs uppercase tracking-wider">Pro</span> for unlimited access
-            </p>
+            {billing?.dodo && (
+              <p className={cn('text-muted-foreground mb-5', isMobile ? 'text-[11px]' : 'text-xs')}>
+                Upgrade to <span className="font-pixel text-xs uppercase tracking-wider">Pro</span> for unlimited access
+              </p>
+            )}
             <div className="space-y-2 max-w-xs mx-auto">
-              <Button asChild size="sm" className={cn('w-full rounded-lg', isMobile ? 'h-9 text-xs' : 'h-10')}>
-                <Link href="/pricing">
-                  <HugeiconsIcon
-                    icon={Crown02Icon}
-                    size={isMobile ? 12 : 14}
-                    color="currentColor"
-                    strokeWidth={1.5}
-                    className={isMobile ? 'mr-1.5' : 'mr-2'}
-                  />
-                  Upgrade to Pro
-                </Link>
-              </Button>
+              {billing?.dodo && (
+                <Button asChild size="sm" className={cn('w-full rounded-lg', isMobile ? 'h-9 text-xs' : 'h-10')}>
+                  <Link href="/pricing">
+                    <HugeiconsIcon
+                      icon={Crown02Icon}
+                      size={isMobile ? 12 : 14}
+                      color="currentColor"
+                      strokeWidth={1.5}
+                      className={isMobile ? 'mr-1.5' : 'mr-2'}
+                    />
+                    Upgrade to Pro
+                  </Link>
+                </Button>
+              )}
               <Button
                 asChild
                 variant="outline"

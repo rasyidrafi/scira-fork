@@ -365,7 +365,7 @@ export const getLightweightUserAuth = cache(async (): Promise<LightweightUserAut
     // Run polar subscription check + dodo DB check (on cache miss) in parallel.
     // flow() exits as soon as either source confirms the user is Pro, avoiding
     // the sequential polar → dodo waterfall on cache misses.
-    const DODO_MAX_PRODUCT_ID = process.env.DODO_MAX_PRODUCT_ID || process.env.NEXT_PUBLIC_MAX_TIER;
+    const DODO_MAX_PRODUCT_ID = process.env.DODO_MAX_PRODUCT_ID?.trim() || process.env.NEXT_PUBLIC_MAX_TIER?.trim();
 
     const flowResult = await flow<{ email: string; isProUser: boolean; isMaxUser: boolean }>(
       {
@@ -576,7 +576,7 @@ export const getComprehensiveUserData = cache(async (): Promise<ComprehensiveUse
     let isDodoActive = false;
     let isDodoMax = false;
 
-    const DODO_MAX_PRODUCT_ID = process.env.DODO_MAX_PRODUCT_ID || process.env.NEXT_PUBLIC_MAX_TIER;
+    const DODO_MAX_PRODUCT_ID = process.env.DODO_MAX_PRODUCT_ID?.trim() || process.env.NEXT_PUBLIC_MAX_TIER?.trim();
 
     if (hasDodoSubscriptions) {
       const mostRecentSubscription = activeDodoSubscriptions[0];

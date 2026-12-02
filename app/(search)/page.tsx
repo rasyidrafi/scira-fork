@@ -1,5 +1,7 @@
 import dynamic from 'next/dynamic';
 import React from 'react';
+import { connection } from 'next/server';
+import { enabledOAuthProviders } from '@/lib/oauth-config';
 
 const ChatInterface = dynamic(() => import('@/components/chat-interface').then((m) => m.ChatInterface), {
   ssr: true,
@@ -8,10 +10,11 @@ const ChatInterface = dynamic(() => import('@/components/chat-interface').then((
 
 import { InstallPrompt } from '@/components/InstallPrompt';
 
-const Home = () => {
+const Home = async () => {
+  await connection();
   return (
     <React.Fragment>
-      <ChatInterface />
+      <ChatInterface providers={enabledOAuthProviders} />
       <InstallPrompt />
     </React.Fragment>
   );

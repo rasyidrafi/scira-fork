@@ -628,8 +628,8 @@ export const stockChartTool = tool({
     const actualFilingTypes = isProUser ? filing_types : undefined;
 
     // Initialize all API clients
-    const tvly = tavily({ apiKey: serverEnv.TAVILY_API_KEY });
-    const exa = new Exa(serverEnv.EXA_API_KEY);
+    const tvly = serverEnv.TAVILY_API_KEY ? tavily({ apiKey: serverEnv.TAVILY_API_KEY }) : undefined;
+    const exa = serverEnv.EXA_API_KEY ? new Exa(serverEnv.EXA_API_KEY) : undefined;
     const valyu = new Valyu(serverEnv.VALYU_API_KEY);
 
     // Calculate if we expect a lot of data to be returned
@@ -659,6 +659,7 @@ export const stockChartTool = tool({
     // 1. Tavily news search promises
     const tavilyPromises: { query: string; topic: string; index: number }[] = [];
     for (const query of news_queries) {
+      if (!tvly) break;
       tavilyPromises.push({ query, topic: 'finance', index: promiseIndex });
       allPromises.push(
         tvly
@@ -687,6 +688,7 @@ export const stockChartTool = tool({
     // 2. Exa financial reports promises
     const exaPromises: { company: string; index: number }[] = [];
     companies.forEach((company) => {
+      if (!exa) return;
       exaPromises.push({ company, index: promiseIndex });
       allPromises.push(
         exa

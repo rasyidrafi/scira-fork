@@ -8,7 +8,7 @@ import { serverEnv } from '@/env/server';
 import { all } from 'better-all';
 import { getBetterAllOptions } from '@/lib/better-all';
 
-const firecrawl = new Firecrawl({ apiKey: serverEnv.FIRECRAWL_API_KEY });
+let firecrawlClient: Firecrawl | undefined;
 
 const githubRepoJsonSchema: Record<string, unknown> = {
   type: 'object',
@@ -143,6 +143,10 @@ export function githubSearchTool(dataStream?: UIMessageStreamWriter<ChatMessage>
       startDate?: string;
       endDate?: string;
     }) => {
+      const apiKey = serverEnv.FIRECRAWL_API_KEY;
+      if (!apiKey) throw new Error('This search requires FIRECRAWL_API_KEY');
+      const firecrawl = (firecrawlClient ??= new Firecrawl({ apiKey }));
+
       console.log('GitHub search queries:', queries);
       console.log('Max results:', maxResults);
       console.log('Date range:', startDate, '-', endDate);

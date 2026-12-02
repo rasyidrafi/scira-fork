@@ -79,9 +79,9 @@ Research at the speed of thought. The agentic research platform that plans, retr
 ### Tools (28 tools)
 
 #### Search & Retrieval
-- **Web search** — Multi-query parallel web search with deduplication using Exa, Firecrawl, Parallel, and Tavily
+- **Web search** — Multi-query parallel web search with deduplication using Exa, Firecrawl, Parallel, and TinyFish
 - **Extreme search** — LLM-driven deep research agent with multi-step planning, code execution, and R2 artifact storage
-- **Academic search** — Search academic papers and research using Exa and Firecrawl
+- **Academic search** — Search academic papers and research using Firecrawl
 - **Reddit search** — Search Reddit with configurable time ranges using Parallel
 - **X search** — Search X posts with date range filtering and handle inclusion/exclusion using xAI Grok
 - **YouTube search** — Search videos, channels, playlists with transcript extraction using Supadata
@@ -141,7 +141,7 @@ Research at the speed of thought. The agentic research platform that plans, retr
 - [Exa.AI](https://exa.ai/) - Web search, academic search, and content retrieval
 - [Firecrawl](https://firecrawl.dev/) - Web scraping with structured extraction
 - [Parallel](https://parallel.ai/) - Web and Reddit search
-- [Tavily](https://tavily.com/) - Web search and financial news
+- [Tavily](https://tavily.com/) - Financial news for stock charts
 - [Valyu](https://valyu.network/) - Financial data, forex, and prediction markets
 - [Supadata](https://supadata.ai/) - YouTube search, transcripts, and social media
 - [CoinGecko](https://www.coingecko.com/) - Cryptocurrency market data
@@ -162,7 +162,27 @@ Research at the speed of thought. The agentic research platform that plans, retr
 
 ### Deploy your own
 
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fzaidmukaddam%2Fscira&env=XAI_API_KEY,OPENAI_API_KEY,ANTHROPIC_API_KEY,GROQ_API_KEY,GOOGLE_GENERATIVE_AI_API_KEY,DAYTONA_API_KEY,DATABASE_URL,BETTER_AUTH_SECRET,GITHUB_CLIENT_ID,GITHUB_CLIENT_SECRET,GOOGLE_CLIENT_ID,GOOGLE_CLIENT_SECRET,TWITTER_CLIENT_ID,TWITTER_CLIENT_SECRET,REDIS_URL,ELEVENLABS_API_KEY,TAVILY_API_KEY,EXA_API_KEY,SUPADATA_API_KEY,TMDB_API_KEY,YT_ENDPOINT,FIRECRAWL_API_KEY,OPENWEATHER_API_KEY,GOOGLE_MAPS_API_KEY,MAPBOX_ACCESS_TOKEN,AVIATION_STACK_API_KEY,CRON_SECRET,BLOB_READ_WRITE_TOKEN,MEM0_API_KEY,MEM0_ORG_ID,MEM0_PROJECT_ID,SMITHERY_API_KEY,NEXT_PUBLIC_MAPBOX_TOKEN,NEXT_PUBLIC_POSTHOG_KEY,NEXT_PUBLIC_POSTHOG_HOST,NEXT_PUBLIC_SCIRA_PUBLIC_API_KEY,SCIRA_API_KEY&envDescription=API%20keys%20and%20configuration%20required%20for%20Scira%20to%20function)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fzaidmukaddam%2Fscira&env=XAI_API_KEY,OPENAI_API_KEY,ANTHROPIC_API_KEY,GROQ_API_KEY,GOOGLE_GENERATIVE_AI_API_KEY,DAYTONA_API_KEY,DATABASE_URL,BETTER_AUTH_SECRET,REDIS_URL,ELEVENLABS_API_KEY,SUPADATA_API_KEY,TMDB_API_KEY,YT_ENDPOINT,OPENWEATHER_API_KEY,GOOGLE_MAPS_API_KEY,MAPBOX_ACCESS_TOKEN,AVIATION_STACK_API_KEY,CRON_SECRET,BLOB_READ_WRITE_TOKEN,MEM0_API_KEY,MEM0_ORG_ID,MEM0_PROJECT_ID,SMITHERY_API_KEY,NEXT_PUBLIC_MAPBOX_TOKEN,NEXT_PUBLIC_POSTHOG_KEY,NEXT_PUBLIC_POSTHOG_HOST,NEXT_PUBLIC_SCIRA_PUBLIC_API_KEY,SCIRA_API_KEY&envDescription=API%20keys%20and%20configuration%20required%20for%20Scira%20to%20function)
+
+Add at least one [web search provider key](#web-search-providers) to the project environment before the first build.
+
+### Sign-in OAuth
+
+Set both environment variables for at least one provider before building or running Scira.
+You can enable multiple providers. A missing, empty, or whitespace-only value
+disables its provider.
+
+| Provider | Client ID | Client secret | Callback path |
+| --- | --- | --- | --- |
+| Google | `GOOGLE_CLIENT_ID` | `GOOGLE_CLIENT_SECRET` | `/api/auth/callback/google` |
+| GitHub | `GITHUB_CLIENT_ID` | `GITHUB_CLIENT_SECRET` | `/api/auth/callback/github` |
+| X | `TWITTER_CLIENT_ID` | `TWITTER_CLIENT_SECRET` | `/api/auth/callback/twitter` |
+| Microsoft | `MICROSOFT_CLIENT_ID` | `MICROSOFT_CLIENT_SECRET` | `/api/auth/callback/microsoft` |
+
+Register each enabled provider's full callback URL using `http://localhost:3000`
+for local development or your production `BETTER_AUTH_BASE_URL` origin. Use the
+OAuth 2.0 client credentials for X. Configure the Microsoft app for the
+`common` authority used by Better Auth.
 
 ## Set Scira as your default search engine
 
@@ -229,8 +249,7 @@ To run the application locally without Docker:
 1. Sign up for accounts with the required AI providers:
    - OpenAI (required)
    - Anthropic (required)
-   - Exa (required for web search feature)
-2. Copy `.env.example` to `.env.local` and fill in your API keys
+2. Copy `.env.example` to `.env.local` and fill in your API keys. Configure [at least one web search provider](#web-search-providers).
 3. Install dependencies:
    ```bash
    bun install
@@ -240,6 +259,33 @@ To run the application locally without Docker:
    bun dev
    ```
 5. Open `http://localhost:3000` in your browser
+
+#### Web search providers
+
+Set at least one of these server variables before building or running Scira. Leave unused keys blank.
+
+| Provider | Environment variable |
+| --- | --- |
+| Exa | `EXA_API_KEY` |
+| Firecrawl | `FIRECRAWL_API_KEY` |
+| Parallel AI | `PARALLEL_API_KEY` |
+| TinyFish | `TINYFISH_API_KEY` |
+
+**Settings → Preferences → Search Provider** lists the configured engines. Scira resolves missing or unavailable preferences to the first configured provider in the table. With only `TINYFISH_API_KEY` set, TinyFish is the default. If the selected provider fails or returns no web results across the batch, Scira retries once using the first other configured provider in the table. With only one provider configured, there is no fallback. When configured, Firecrawl also supplies optional images for Exa and Parallel.
+
+URL retrieval uses its own extraction chain with Exa, Parallel and Firecrawl. Academic and GitHub search use Firecrawl. Reddit search uses Parallel. Code Context, Extreme Search and Build web search use Exa. Stock charts use Valyu for core data and can add Tavily news and Exa financial reports.
+
+#### Optional billing
+
+Polar and Dodo can be enabled independently. Each needs every value in its
+billing block in `.env.example`. Missing, empty, or whitespace-only values
+disable that provider. The pricing page uses Dodo for new subscriptions.
+Polar provides its configured checkout endpoint and subscriber portal.
+
+Existing subscriptions still count toward entitlements. If you clear
+`NEXT_PUBLIC_MAX_TIER` and have existing Dodo Max subscriptions, set
+`DODO_MAX_PRODUCT_ID` to the existing Max product ID to preserve Max access.
+Rebuild after changing `NEXT_PUBLIC_*` values.
 
 # License
 

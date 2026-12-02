@@ -584,8 +584,8 @@ function createBoxCodeTool(dataStream: UIMessageStreamWriter<ChatMessage> | unde
 }
 
 function createBrowsePageTool(dataStream: UIMessageStreamWriter<ChatMessage> | undefined) {
-  const exa = new Exa(serverEnv.EXA_API_KEY);
-  const firecrawl = new FirecrawlApp({ apiKey: serverEnv.FIRECRAWL_API_KEY });
+  const exa = serverEnv.EXA_API_KEY ? new Exa(serverEnv.EXA_API_KEY) : undefined;
+  const firecrawl = serverEnv.FIRECRAWL_API_KEY ? new FirecrawlApp({ apiKey: serverEnv.FIRECRAWL_API_KEY }) : undefined;
 
   return tool({
     description:
@@ -613,11 +613,11 @@ function createBrowsePageTool(dataStream: UIMessageStreamWriter<ChatMessage> | u
             }
 
             try {
-              const exaResult = await exa.getContents([url], {
+              const exaResult = await exa?.getContents([url], {
                 text: { maxCharacters: 5000, includeHtmlTags: false },
                 livecrawl: 'preferred',
               });
-              const r = exaResult.results[0];
+              const r = exaResult?.results[0];
               if (r?.text?.trim()) {
                 return { url, title: r.title || new URL(url).hostname, content: r.text.slice(0, 5000) };
               }
@@ -626,11 +626,11 @@ function createBrowsePageTool(dataStream: UIMessageStreamWriter<ChatMessage> | u
             }
 
             try {
-              const fcResult = await firecrawl.scrape(url, {
+              const fcResult = await firecrawl?.scrape(url, {
                 formats: ['markdown'],
                 proxy: 'auto',
               });
-              if (fcResult.markdown) {
+              if (fcResult?.markdown) {
                 return {
                   url,
                   title: fcResult.metadata?.title || new URL(url).hostname,
@@ -659,8 +659,8 @@ function createBrowsePageTool(dataStream: UIMessageStreamWriter<ChatMessage> | u
 }
 
 function createBuildWebSearchTool(dataStream: UIMessageStreamWriter<ChatMessage> | undefined) {
-  const exa = new Exa(serverEnv.EXA_API_KEY);
-  const firecrawl = new FirecrawlApp({ apiKey: serverEnv.FIRECRAWL_API_KEY });
+  const exa = serverEnv.EXA_API_KEY ? new Exa(serverEnv.EXA_API_KEY) : undefined;
+  const firecrawl = serverEnv.FIRECRAWL_API_KEY ? new FirecrawlApp({ apiKey: serverEnv.FIRECRAWL_API_KEY }) : undefined;
 
   return tool({
     description:
@@ -681,6 +681,7 @@ function createBuildWebSearchTool(dataStream: UIMessageStreamWriter<ChatMessage>
       startDate: z.string().optional().describe('Filter results published after this date (YYYY-MM-DD)'),
     }),
     execute: async ({ actionTitle, queries, category, includeDomains, startDate }, { toolCallId }) => {
+      if (!exa) throw new Error('Build web search requires EXA_API_KEY');
       const searchId = toolCallId;
       console.log(`${LOG_PREFIX} [search:${searchId}] ${queries.length} queries:`, queries);
 
@@ -778,7 +779,7 @@ function createBuildWebSearchTool(dataStream: UIMessageStreamWriter<ChatMessage>
             }
 
             const failedUrls = urls.filter((u) => !contentMap.has(u));
-            if (failedUrls.length > 0) {
+            if (failedUrls.length > 0 && firecrawl) {
               const firecrawlTasks = Object.fromEntries(
                 failedUrls.map((url, i) => [
                   `fc:${i}`,

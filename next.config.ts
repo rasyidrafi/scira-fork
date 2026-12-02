@@ -4,9 +4,6 @@ import { createJiti } from 'jiti';
 
 const jiti = createJiti(fileURLToPath(import.meta.url));
 
-jiti.import('./env/server.ts');
-jiti.import('./env/client.ts');
-
 const nextConfig: NextConfig = {
   compiler: {
     // if NODE_ENV is production, remove console.log
@@ -268,4 +265,7 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default async function getNextConfig(): Promise<NextConfig> {
+  await Promise.all([jiti.import('./env/server.ts'), jiti.import('./env/client.ts')]);
+  return nextConfig;
+}

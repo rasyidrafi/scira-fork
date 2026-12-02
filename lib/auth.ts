@@ -1,3 +1,4 @@
+import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { betterAuth } from 'better-auth/minimal';
 import { nextCookies } from 'better-auth/next-js';
 import { lastLoginMethod } from 'better-auth/plugins';
@@ -22,7 +23,7 @@ import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { dash } from '@better-auth/infra';
 import { db, maindb } from '@/lib/db';
 import { config } from 'dotenv';
-import { serverEnv } from '@/env/server';
+import { socialProviders } from '@/lib/oauth-config';
 import { checkout, polar, portal, usage, webhooks } from '@polar-sh/better-auth';
 import { Polar } from '@polar-sh/sdk';
 import {
@@ -32,6 +33,7 @@ import {
   webhooks as dodowebhooks,
 } from '@dodopayments/better-auth';
 import DodoPayments from 'dodopayments';
+import { dodoConfig, polarConfig } from '@/lib/billing-config';
 import { eq, and } from 'drizzle-orm';
 import { invalidateUserCaches } from './performance-cache';
 import { clearUserDataCache, invalidateSessionCacheForToken } from './user-data-server';
@@ -59,15 +61,19 @@ function parseBooleanFlag(value: unknown): boolean {
   return Boolean(value);
 }
 
-export const polarClient = new Polar({
-  accessToken: process.env.POLAR_ACCESS_TOKEN,
-  ...(process.env.NODE_ENV === 'production' ? {} : { server: 'sandbox' }),
-});
+const polarClient = polarConfig
+  ? new Polar({
+      accessToken: polarConfig.accessToken,
+      ...(process.env.NODE_ENV === 'production' ? {} : { server: 'sandbox' }),
+    })
+  : null;
 
-export const dodoPayments = new DodoPayments({
-  bearerToken: process.env.DODO_PAYMENTS_API_KEY!,
-  ...(process.env.NODE_ENV === 'production' ? { environment: 'live_mode' } : { environment: 'test_mode' }),
-});
+export const dodoPayments = dodoConfig
+  ? new DodoPayments({
+      bearerToken: dodoConfig.apiKey,
+      environment: process.env.NODE_ENV === 'production' ? 'live_mode' : 'test_mode',
+    })
+  : null;
 
 // Helper function to handle subscription webhooks
 async function handleSubscriptionWebhook(payload: any, status: string) {
@@ -248,59 +254,55 @@ export const auth = betterAuth({
       userMcpServer,
     },
   }),
-  socialProviders: {
-    github: {
-      clientId: serverEnv.GITHUB_CLIENT_ID,
-      clientSecret: serverEnv.GITHUB_CLIENT_SECRET,
-    },
-    google: {
-      clientId: serverEnv.GOOGLE_CLIENT_ID,
-      clientSecret: serverEnv.GOOGLE_CLIENT_SECRET,
-    },
-    twitter: {
-      clientId: serverEnv.TWITTER_CLIENT_ID,
-      clientSecret: serverEnv.TWITTER_CLIENT_SECRET,
-    },
-    microsoft: {
-      clientId: process.env.MICROSOFT_CLIENT_ID as string,
-      clientSecret: process.env.MICROSOFT_CLIENT_SECRET as string,
-      prompt: 'select_account', // Forces account selection
-    },
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (polarConfig || !dodoConfig) return;
+      if (ctx.path !== '/dodopayments/checkout' && ctx.path !== '/dodopayments/checkout-session') return;
+
+      const body = ctx.body as {
+        slug?: string;
+        product_id?: string;
+        product_cart?: { product_id: string }[];
+      } | undefined;
+      const { maxProductId } = dodoConfig;
+      const isMaxCheckout = body?.slug
+        ? body.slug === dodoConfig.maxSlug
+        : body?.product_id === dodoConfig.maxProductId ||
+          (Array.isArray(body?.product_cart) &&
+            body.product_cart.some((item) => item?.product_id === maxProductId));
+      if (!isMaxCheckout) return;
+
+      const currentSession = await getSessionFromCtx(ctx);
+      if (!currentSession?.user.id) return;
+      const activePolarSubscription = await maindb.query.subscription.findFirst({
+        where: and(eq(subscription.userId, currentSession.user.id), eq(subscription.status, 'active')),
+        columns: { id: true },
+      });
+      if (activePolarSubscription) {
+        throw new APIError('BAD_REQUEST', {
+          message: 'Max checkout is unavailable while your Polar subscription is active.',
+        });
+      }
+    }),
   },
+  socialProviders,
   plugins: [
     dash(),
     lastLoginMethod(),
-    polar({
+    polarConfig && polarClient && polar({
       client: polarClient,
       createCustomerOnSignUp: false,
       enableCustomerPortal: true,
       use: [
         checkout({
-          products: [
-            {
-              productId:
-                process.env.NEXT_PUBLIC_STARTER_TIER ||
-                (() => {
-                  throw new Error('NEXT_PUBLIC_STARTER_TIER environment variable is required');
-                })(),
-              slug:
-                process.env.NEXT_PUBLIC_STARTER_SLUG ||
-                (() => {
-                  throw new Error('NEXT_PUBLIC_STARTER_SLUG environment variable is required');
-                })(),
-            },
-          ],
+          products: [{ productId: polarConfig.productId, slug: polarConfig.slug }],
           successUrl: `/success`,
           authenticatedUsersOnly: true,
         }),
         portal(),
         usage(),
         webhooks({
-          secret:
-            process.env.POLAR_WEBHOOK_SECRET ||
-            (() => {
-              throw new Error('POLAR_WEBHOOK_SECRET environment variable is required');
-            })(),
+          secret: polarConfig.webhookSecret,
           onPayload: async ({ data, type }) => {
             if (
               type === 'subscription.created' ||
@@ -315,7 +317,7 @@ export const auth = betterAuth({
 
               try {
                 // STEP 0: Validate product ID matches expected product
-                const expectedProductId = process.env.NEXT_PUBLIC_STARTER_TIER;
+                const expectedProductId = polarConfig?.productId;
                 const incomingProductId = data.productId;
 
                 if (expectedProductId && incomingProductId && incomingProductId !== expectedProductId) {
@@ -434,43 +436,21 @@ export const auth = betterAuth({
         }),
       ],
     }),
-    dodopayments({
+    dodoConfig && dodoPayments && dodopayments({
       client: dodoPayments,
       createCustomerOnSignUp: true,
       use: [
         dodocheckout({
           products: [
-            {
-              productId:
-                process.env.NEXT_PUBLIC_PREMIUM_TIER ||
-                (() => {
-                  throw new Error('NEXT_PUBLIC_PREMIUM_TIER environment variable is required');
-                })(),
-              slug:
-                process.env.NEXT_PUBLIC_PREMIUM_SLUG ||
-                (() => {
-                  throw new Error('NEXT_PUBLIC_PREMIUM_SLUG environment variable is required');
-                })(),
-            },
-            {
-              productId:
-                process.env.NEXT_PUBLIC_MAX_TIER ||
-                (() => {
-                  throw new Error('NEXT_PUBLIC_MAX_TIER environment variable is required');
-                })(),
-              slug:
-                process.env.NEXT_PUBLIC_MAX_SLUG ||
-                (() => {
-                  throw new Error('NEXT_PUBLIC_MAX_SLUG environment variable is required');
-                })(),
-            },
+            { productId: dodoConfig.proProductId, slug: dodoConfig.proSlug },
+            { productId: dodoConfig.maxProductId, slug: dodoConfig.maxSlug },
           ],
           successUrl: '/success',
           authenticatedUsersOnly: true,
         }),
         dodoportal(),
         dodowebhooks({
-          webhookKey: process.env.DODO_PAYMENTS_WEBHOOK_SECRET!,
+          webhookKey: dodoConfig.webhookSecret,
           onPayload: async (payload) => {
             const webhookPayload = payload;
             console.log('🔔 Received Dodo Payments webhook:', webhookPayload.type);
@@ -484,8 +464,7 @@ export const auth = betterAuth({
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const d: any = payload.data;
             const productId = d?.product_id || d?.product_cart?.[0]?.product_id;
-            const proProductId = process.env.NEXT_PUBLIC_PREMIUM_TIER;
-            if (productId && proProductId && productId !== proProductId) {
+            if (polarClient && dodoConfig && productId && productId !== dodoConfig.proProductId) {
               const customerEmail = d?.customer?.email;
               if (customerEmail) {
                 try {
@@ -540,7 +519,7 @@ export const auth = betterAuth({
       ],
     }),
     nextCookies(),
-  ],
+  ].filter((plugin) => plugin !== null),
   trustedOrigins: [
     'http://localhost:3000',
     'https://scira.ai',

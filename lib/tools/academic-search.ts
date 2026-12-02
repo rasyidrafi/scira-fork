@@ -8,7 +8,7 @@ import { getBetterAllOptions } from '@/lib/better-all';
 
 import Firecrawl, { SearchResultWeb } from '@mendable/firecrawl-js';
 
-const firecrawl = new Firecrawl({ apiKey: serverEnv.FIRECRAWL_API_KEY });
+let firecrawlClient: Firecrawl | undefined;
 
 export function academicSearchTool(dataStream?: UIMessageStreamWriter<ChatMessage>) {
   return tool({
@@ -22,6 +22,10 @@ export function academicSearchTool(dataStream?: UIMessageStreamWriter<ChatMessag
       maxResults: z.array(z.number()).optional().describe('Array of maximum results per query. Default is 20 per query.'),
     }),
     execute: async ({ queries, maxResults }: { queries: string[]; maxResults?: number[] }) => {
+      const apiKey = serverEnv.FIRECRAWL_API_KEY;
+      if (!apiKey) throw new Error('This search requires FIRECRAWL_API_KEY');
+      const firecrawl = (firecrawlClient ??= new Firecrawl({ apiKey }));
+
       try {
         console.log('Academic search queries:', queries);
         console.log('Max results:', maxResults);

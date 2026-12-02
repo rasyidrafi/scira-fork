@@ -43,7 +43,9 @@ import {
   getChatWithUserById,
 } from '@/lib/db/queries';
 import { extractChatPreview } from '@/lib/search-utils';
+import type { SearchProvider } from '@/lib/utils';
 import { db, maindb } from '@/lib/db';
+import { dodoConfig, polarConfig } from '@/lib/billing-config';
 import { chat, message, buildSession, dodosubscription, type User } from '@/lib/db/schema';
 import { eq, desc, ilike, and, asc, inArray, notExists } from 'drizzle-orm';
 import { getDiscountConfig } from '@/lib/discount';
@@ -779,6 +781,12 @@ export async function getSubDetails() {
     : { hasSubscription: false };
 }
 
+export async function getBillingAvailability() {
+  'use server';
+
+  return { polar: Boolean(polarConfig), dodo: Boolean(dodoConfig) };
+}
+
 export async function previewMaxUpgrade() {
   'use server';
 
@@ -790,6 +798,10 @@ export async function previewMaxUpgrade() {
 
     const { getComprehensiveUserData } = await import('@/lib/user-data-server');
     const { dodoPayments } = await import('@/lib/auth');
+    if (!dodoConfig || !dodoPayments) {
+      return { success: false, error: 'Dodo billing is unavailable' };
+    }
+
     const userData = await getComprehensiveUserData();
     if (!userData) {
       return { success: false, error: 'User data not found' };
@@ -799,19 +811,13 @@ export async function previewMaxUpgrade() {
       return { success: false, error: 'Already on Max plan' };
     }
 
-    const maxProductId = process.env.NEXT_PUBLIC_MAX_TIER;
-    if (!maxProductId) {
-      return { success: false, error: 'NEXT_PUBLIC_MAX_TIER environment variable is required' };
-    }
+    const maxProductId = dodoConfig.maxProductId;
 
     if (userData.proSource !== 'dodo') {
       return { success: false, error: 'Preview is only available for active Dodo subscriptions' };
     }
 
-    const dodoProProductId = process.env.NEXT_PUBLIC_PREMIUM_TIER;
-    if (!dodoProProductId) {
-      return { success: false, error: 'NEXT_PUBLIC_PREMIUM_TIER environment variable is required' };
-    }
+    const dodoProProductId = dodoConfig.proProductId;
 
     const activeDodoProSub = await maindb.query.dodosubscription.findFirst({
       where: and(
@@ -882,6 +888,10 @@ export async function upgradeToMax() {
 
     const { getComprehensiveUserData } = await import('@/lib/user-data-server');
     const { dodoPayments } = await import('@/lib/auth');
+    if (!dodoConfig || !dodoPayments) {
+      return { success: false, error: 'Dodo billing is unavailable' };
+    }
+
     const userData = await getComprehensiveUserData();
     if (!userData) {
       return { success: false, error: 'User data not found' };
@@ -891,16 +901,10 @@ export async function upgradeToMax() {
       return { success: false, error: 'Already on Max plan' };
     }
 
-    const maxProductId = process.env.NEXT_PUBLIC_MAX_TIER;
-    if (!maxProductId) {
-      return { success: false, error: 'NEXT_PUBLIC_MAX_TIER environment variable is required' };
-    }
+    const maxProductId = dodoConfig.maxProductId;
 
     if (userData.proSource === 'dodo') {
-      const dodoProProductId = process.env.NEXT_PUBLIC_PREMIUM_TIER;
-      if (!dodoProProductId) {
-        return { success: false, error: 'NEXT_PUBLIC_PREMIUM_TIER environment variable is required' };
-      }
+      const dodoProProductId = dodoConfig.proProductId;
 
       const activeDodoProSub = await maindb.query.dodosubscription.findFirst({
         where: and(
@@ -958,6 +962,10 @@ export async function previewDowngradeToPro() {
 
     const { getComprehensiveUserData } = await import('@/lib/user-data-server');
     const { dodoPayments } = await import('@/lib/auth');
+    if (!dodoConfig || !dodoPayments) {
+      return { success: false, error: 'Dodo billing is unavailable' };
+    }
+
     const userData = await getComprehensiveUserData();
     if (!userData) {
       return { success: false, error: 'User data not found' };
@@ -967,14 +975,8 @@ export async function previewDowngradeToPro() {
       return { success: false, error: 'Preview is only available for active Dodo Max subscriptions' };
     }
 
-    const dodoMaxProductId = process.env.NEXT_PUBLIC_MAX_TIER;
-    const dodoProProductId = process.env.NEXT_PUBLIC_PREMIUM_TIER;
-    if (!dodoMaxProductId) {
-      return { success: false, error: 'NEXT_PUBLIC_MAX_TIER environment variable is required' };
-    }
-    if (!dodoProProductId) {
-      return { success: false, error: 'NEXT_PUBLIC_PREMIUM_TIER environment variable is required' };
-    }
+    const dodoMaxProductId = dodoConfig.maxProductId;
+    const dodoProProductId = dodoConfig.proProductId;
 
     const activeDodoMaxSub = await maindb.query.dodosubscription.findFirst({
       where: and(eq(dodosubscription.userId, user.id), eq(dodosubscription.productId, dodoMaxProductId)),
@@ -1019,6 +1021,10 @@ export async function downgradeToPro() {
 
     const { getComprehensiveUserData } = await import('@/lib/user-data-server');
     const { dodoPayments } = await import('@/lib/auth');
+    if (!dodoConfig || !dodoPayments) {
+      return { success: false, error: 'Dodo billing is unavailable' };
+    }
+
     const userData = await getComprehensiveUserData();
     if (!userData) {
       return { success: false, error: 'User data not found' };
@@ -1028,14 +1034,8 @@ export async function downgradeToPro() {
       return { success: false, error: 'Downgrade is only available for active Dodo Max subscriptions' };
     }
 
-    const dodoMaxProductId = process.env.NEXT_PUBLIC_MAX_TIER;
-    const dodoProProductId = process.env.NEXT_PUBLIC_PREMIUM_TIER;
-    if (!dodoMaxProductId) {
-      return { success: false, error: 'NEXT_PUBLIC_MAX_TIER environment variable is required' };
-    }
-    if (!dodoProProductId) {
-      return { success: false, error: 'NEXT_PUBLIC_PREMIUM_TIER environment variable is required' };
-    }
+    const dodoMaxProductId = dodoConfig.maxProductId;
+    const dodoProProductId = dodoConfig.proProductId;
 
     const activeDodoMaxSub = await maindb.query.dodosubscription.findFirst({
       where: and(eq(dodosubscription.userId, user.id), eq(dodosubscription.productId, dodoMaxProductId)),
@@ -1432,6 +1432,8 @@ type DiscountConfigParams = {
 };
 
 export async function getDiscountConfigAction(params?: DiscountConfigParams) {
+  if (!dodoConfig) return { enabled: false, isStudentDiscount: false };
+
   try {
     let userEmail = params?.email ?? null;
 
@@ -1606,7 +1608,7 @@ export async function getUserPreferences(providedUser?: User | null) {
 
 export async function saveUserPreferences(
   preferences: Partial<{
-    'scira-search-provider'?: 'exa' | 'parallel' | 'firecrawl';
+    'scira-search-provider'?: SearchProvider;
     'scira-extreme-search-model'?:
       | 'scira-ext-1'
       | 'scira-ext-2'

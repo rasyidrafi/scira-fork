@@ -1,5 +1,6 @@
 import 'server-only';
 
+import type { SearchProvider } from '@/lib/utils';
 import { cache } from 'react';
 import { and, asc, desc, eq, gt, gte, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import {
@@ -1192,7 +1193,7 @@ export async function upsertUserPreferences({
 }: {
   userId: string;
   preferences: Partial<{
-    'scira-search-provider'?: 'exa' | 'parallel' | 'firecrawl';
+    'scira-search-provider'?: SearchProvider;
     'scira-extreme-search-model'?:
       | 'scira-ext-1'
       | 'scira-ext-2'

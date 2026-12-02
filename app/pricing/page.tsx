@@ -2,6 +2,7 @@
 export const dynamic = 'force-dynamic';
 
 import { getCurrentUser } from '@/app/actions';
+import { dodoConfig, polarConfig } from '@/lib/billing-config';
 import PricingTable from './_component/pricing-table';
 
 export default async function PricingPage() {
@@ -20,7 +21,12 @@ export default async function PricingPage() {
 
   return (
     <div className="w-full">
-      <PricingTable subscriptionDetails={subscriptionDetails} user={user} />
+      <PricingTable
+        subscriptionDetails={subscriptionDetails}
+        user={user}
+        polarEnabled={Boolean(polarConfig)}
+        dodoCheckout={dodoConfig ? { proSlug: dodoConfig.proSlug, maxSlug: dodoConfig.maxSlug } : null}
+      />
     </div>
   );
 }

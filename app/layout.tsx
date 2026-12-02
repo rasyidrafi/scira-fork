@@ -10,6 +10,8 @@ import { Toaster } from '@/components/ui/sileo-toaster';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import { NewChatHotkey } from '@/components/new-chat-hotkey';
 import { ClientAnalytics } from '@/components/client-analytics';
+import { configuredWebSearchProviders } from '@/env/server';
+import { WebSearchProviders } from '@/components/web-search-providers';
 import { HapticsProvider } from '@/components/haptics-provider';
 
 import { Providers } from './providers';
@@ -152,7 +154,7 @@ export default async function RootLayout({
               <Toaster position="top-center" />
               <HapticsProvider />
               <NewChatHotkey />
-              {children}
+              <WebSearchProviders providers={configuredWebSearchProviders}>{children}</WebSearchProviders>
             </SidebarProvider>
           </Providers>
         </NuqsAdapter>

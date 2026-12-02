@@ -353,7 +353,7 @@ async function getMetadataFallbackResults(urls: string[], logPrefix: string): Pr
 class ExaContentStrategy implements ContentExtractionStrategy {
   constructor(
     private exa: Exa,
-    private firecrawl: FirecrawlApp,
+    private firecrawl: FirecrawlApp | undefined,
   ) {}
 
   async getContents(links: string[]): Promise<SearchResult[]> {
@@ -399,7 +399,8 @@ class ExaContentStrategy implements ContentExtractionStrategy {
     }
 
     // Use Firecrawl as fallback for failed URLs - parallelize scraping
-    if (failedUrls.length > 0) {
+    const firecrawl = this.firecrawl;
+    if (failedUrls.length > 0 && firecrawl) {
       console.log(`[Exa] Using Firecrawl fallback for ${failedUrls.length} URLs:`, failedUrls);
 
       const firecrawlResults = await all(
@@ -408,7 +409,7 @@ class ExaContentStrategy implements ContentExtractionStrategy {
             `fc:${index}`,
             async () => {
               try {
-                const scrapeResponse = await this.firecrawl.scrape(url, {
+                const scrapeResponse = await firecrawl.scrape(url, {
                   formats: ['markdown'],
                   proxy: 'auto',
                   storeInCache: true,
@@ -586,8 +587,10 @@ async function extremeSearch(
   const allSources: SearchResult[] = [];
 
   // Initialize clients
-  const exa = new Exa(serverEnv.EXA_API_KEY);
-  const firecrawl = new FirecrawlApp({ apiKey: serverEnv.FIRECRAWL_API_KEY });
+  const apiKey = serverEnv.EXA_API_KEY;
+  if (!apiKey) throw new Error('Extreme Search requires EXA_API_KEY');
+  const exa = new Exa(apiKey);
+  const firecrawl = serverEnv.FIRECRAWL_API_KEY ? new FirecrawlApp({ apiKey: serverEnv.FIRECRAWL_API_KEY }) : undefined;
 
   const searchStrategy: SearchProviderStrategy = new ExaSearchStrategy(exa);
   const contentStrategy: ContentExtractionStrategy = new ExaContentStrategy(exa, firecrawl);
@@ -1471,7 +1474,7 @@ ${JSON.stringify(plan)}
                     }
                   }
 
-                  if (!content) {
+                  if (!content && firecrawl) {
                     console.log(`[BrowsePage][${url}] trying Firecrawl scrape fallback`);
                     try {
                       const scrapeResult = await firecrawl.scrape(url, {

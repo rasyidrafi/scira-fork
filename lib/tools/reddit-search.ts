@@ -86,7 +86,9 @@ export function redditSearchTool(dataStream?: UIMessageStreamWriter<ChatMessage>
       console.log('Max results:', maxResults);
       console.log('Time ranges:', timeRange);
 
-      const parallel = new Parallel({ apiKey: serverEnv.PARALLEL_API_KEY });
+      const apiKey = serverEnv.PARALLEL_API_KEY;
+      if (!apiKey) throw new Error('Reddit search requires PARALLEL_API_KEY');
+      const parallel = new Parallel({ apiKey });
       const searchPromises = queries.map(async (query, index) => {
         const currentMaxResults = maxResults?.[index] || maxResults?.[0] || 20;
         const currentTimeRange = getTimeRangeAtIndex(timeRange, index);
